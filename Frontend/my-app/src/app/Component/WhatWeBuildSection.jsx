@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -13,12 +13,42 @@ import {
   ShoppingBag,
   ShieldCheck,
   Eye,
+  Tag,
 } from "lucide-react";
 import SectionHeading from "./SectionHeading";
 import { SpotlightCard } from "./SpotlightCard";
+import ProductPriceDisplay from "./ProductPriceDisplay";
+import { resolveMediaUrl } from "../lib/media";
 
 export default function WhatWeBuildSection({ services = [], products = [] }) {
   const [activeTab, setActiveTab] = useState("all"); // 'all' | 'products' | 'services'
+  const [liveProducts, setLiveProducts] = useState(products);
+
+  useEffect(() => {
+    let mounted = true;
+    const apiBase =
+      process.env.NEXT_PUBLIC_API_URL ||
+      (typeof window !== "undefined" && window.location.hostname.includes("digitalcrowdtech.in")
+        ? "https://api.digitalcrowdtech.in"
+        : "http://localhost:5001");
+    fetch(`${apiBase}/api/products`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((data) => {
+        if (mounted && data?.ok && Array.isArray(data.items) && data.items.length > 0) {
+          setLiveProducts(
+            data.items.map((p) => ({
+              ...p,
+              technologies: typeof p.technologies === "string" ? JSON.parse(p.technologies || "[]") : (p.technologies || []),
+              features: typeof p.features === "string" ? JSON.parse(p.features || "[]") : (p.features || []),
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const showProducts = activeTab === "all" || activeTab === "products";
   const showServices = activeTab === "all" || activeTab === "services";
@@ -101,8 +131,8 @@ export default function WhatWeBuildSection({ services = [], products = [] }) {
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 xl:grid-cols-2 gap-8">
-              {products.map((product) => {
-                const coverImage = product.imageUrl || `/products/${product.slug}-preview.png`;
+              {liveProducts.map((product) => {
+                const coverImage = resolveMediaUrl(product.imageUrl || `/products/${product.slug}-preview.png`);
 
                 return (
                   <SpotlightCard
@@ -131,9 +161,10 @@ export default function WhatWeBuildSection({ services = [], products = [] }) {
                             <span>{product.label || "Turnkey Solution"}</span>
                           </span>
 
-                          {product.price && (
-                            <span className="text-[11px] font-bold text-emerald-400 px-2.5 py-1 rounded-md bg-[#0B1220]/90 backdrop-blur-md border border-emerald-500/30 shadow-sm shrink-0">
-                              {product.price}
+                          {product.offer && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wide text-white px-2.5 py-1 rounded-full bg-gradient-to-r from-[#F87000] to-orange-600 shadow-md shrink-0">
+                              <Tag size={10} />
+                              <span>{product.offer}</span>
                             </span>
                           )}
                         </div>
@@ -155,6 +186,11 @@ export default function WhatWeBuildSection({ services = [], products = [] }) {
                             {product.title}
                           </Link>
                         </h3>
+
+                        {/* Vertical Stacked Pricing */}
+                        <div className="mb-3.5 pb-3.5 border-b border-white/10 [html.light_&]:border-slate-200">
+                          <ProductPriceDisplay product={product} size="sm" />
+                        </div>
 
                         {/* Summary */}
                         <p className="text-sm text-slate-300 [html.light_&]:text-slate-600 leading-relaxed mb-5 line-clamp-2">

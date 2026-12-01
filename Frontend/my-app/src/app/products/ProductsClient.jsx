@@ -13,6 +13,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { resolveMediaUrl } from "../lib/media";
+import ProductPriceDisplay from "../Component/ProductPriceDisplay";
 
 function isLogoImage(url) {
   if (!url || typeof url !== "string") return false;
@@ -221,36 +222,17 @@ export default function ProductsClient({ products = [] }) {
                       </div>
                     </div>
 
-                    {/* Pricing Row */}
-                    <div className="flex flex-wrap items-center gap-3">
-                      {product.appliedOffer && product.appliedOffer.originalPrice > 0 && product.appliedOffer.discountedPrice < product.appliedOffer.originalPrice ? (
-                        <>
-                          <span className="text-2xl sm:text-3xl font-extrabold text-[#F87000]">
-                            ₹{Number(product.appliedOffer.discountedPrice).toLocaleString("en-IN")}
-                          </span>
-                          <span className="text-base sm:text-lg line-through text-slate-500 font-semibold">
-                            ₹{Number(product.appliedOffer.originalPrice).toLocaleString("en-IN")}
-                          </span>
-                          {product.appliedOffer.discountPercentage > 0 && (
-                            <span className="px-2 py-0.5 rounded-md text-xs font-extrabold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                              {product.appliedOffer.discountPercentage}% OFF
-                            </span>
-                          )}
-                          {product.appliedOffer.title && (
-                            <span className="text-xs font-semibold text-amber-300 [html.light_&]:text-amber-700">
-                              • {product.appliedOffer.title}
-                            </span>
-                          )}
-                        </>
+                    {/* Pricing Row (Vertical Stacked) */}
+                    <div className="flex flex-col items-start gap-1.5">
+                      <ProductPriceDisplay product={product} size="md" showLabels={true} />
+                      {product.appliedOffer?.title ? (
+                        <span className="text-xs font-semibold text-amber-300 [html.light_&]:text-amber-700">
+                          {product.appliedOffer.title}
+                        </span>
                       ) : (
-                        <>
-                          <span className="text-2xl sm:text-3xl font-extrabold text-[#F87000]">
-                            {product.price || "Starting from ₹14,999"}
-                          </span>
-                          <span className="text-xs text-slate-400 [html.light_&]:text-slate-500">
-                            Production-grade architecture
-                          </span>
-                        </>
+                        <span className="text-xs text-slate-400 [html.light_&]:text-slate-500">
+                          Production-grade architecture
+                        </span>
                       )}
                     </div>
 

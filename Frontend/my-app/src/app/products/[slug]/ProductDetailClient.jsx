@@ -31,6 +31,7 @@ import {
   Tag,
 } from "lucide-react";
 import { resolveMediaUrl } from "../../lib/media";
+import ProductPriceDisplay from "../../Component/ProductPriceDisplay";
 
 export default function ProductDetailClient({ product, allProducts = [] }) {
   const [selectedImage, setSelectedImage] = useState(null);
@@ -277,32 +278,14 @@ export default function ProductDetailClient({ product, allProducts = [] }) {
               {/* Starting Price & Active Offer Box */}
               <div className="inline-flex flex-col gap-3 p-4 rounded-2xl bg-white/[0.03] [html.light_&]:bg-slate-100 border border-white/10 [html.light_&]:border-slate-200 backdrop-blur-md max-w-xl">
                 <div>
-                  <span className="text-xs uppercase font-mono tracking-wider text-slate-400 block">
+                  <span className="text-xs uppercase font-mono tracking-wider text-slate-400 block mb-1.5">
                     Transparent License Pricing
                   </span>
-                  {product.appliedOffer && product.appliedOffer.originalPrice > 0 && product.appliedOffer.discountedPrice < product.appliedOffer.originalPrice ? (
-                    <div className="flex flex-wrap items-baseline gap-2.5 mt-1">
-                      <span className="text-2xl sm:text-3xl font-extrabold text-[#F87000]">
-                        ₹{Number(product.appliedOffer.discountedPrice).toLocaleString("en-IN")}
-                      </span>
-                      <span className="text-lg line-through text-slate-500 font-semibold">
-                        ₹{Number(product.appliedOffer.originalPrice).toLocaleString("en-IN")}
-                      </span>
-                      {product.appliedOffer.discountPercentage > 0 && (
-                        <span className="text-xs font-extrabold text-emerald-400 bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
-                          Save {product.appliedOffer.discountPercentage}%
-                        </span>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="flex items-baseline gap-2 mt-0.5">
-                      <span className="text-2xl sm:text-3xl font-extrabold text-white [html.light_&]:text-[#0A2540]">
-                        {product.price || "Starting from ₹9,999"}
-                      </span>
-                      <span className="text-xs text-emerald-400 font-semibold bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
-                        Zero Recurring Commissions
-                      </span>
-                    </div>
+                  <ProductPriceDisplay product={product} size="lg" showLabels={true} />
+                  {!product.appliedOffer && (
+                    <span className="inline-block mt-2 text-xs text-emerald-400 font-semibold bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-full">
+                      Zero Recurring Commissions
+                    </span>
                   )}
                 </div>
 
@@ -958,7 +941,7 @@ export default function ProductDetailClient({ product, allProducts = [] }) {
                     {/* Media */}
                     <div className="relative aspect-[16/10] w-full bg-[#070D18] [html.light_&]:bg-slate-100 overflow-hidden">
                       <img
-                        src={rel.imageUrl || `/products/${rel.slug}-preview.png`}
+                        src={resolveMediaUrl(rel.imageUrl || `/products/${rel.slug}-preview.png`)}
                         alt={rel.title}
                         className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
                         loading="lazy"
@@ -985,13 +968,11 @@ export default function ProductDetailClient({ product, allProducts = [] }) {
                   </div>
 
                   <div className="p-5 pt-0 border-t border-white/5 mt-auto">
-                    <div className="flex items-center justify-between pt-3">
-                      <span className="text-xs font-bold text-emerald-400">
-                        {rel.price || "₹9,999"}
-                      </span>
+                    <div className="flex items-end justify-between gap-2 pt-3">
+                      <ProductPriceDisplay product={rel} size="sm" />
                       <Link
                         href={`/products/${rel.slug}`}
-                        className="text-xs font-bold text-[#F87000] hover:text-orange-300 inline-flex items-center gap-1 transition"
+                        className="text-xs font-bold text-[#F87000] hover:text-orange-300 inline-flex items-center gap-1 transition shrink-0"
                       >
                         <span>Explore</span>
                         <ArrowRight size={12} />
