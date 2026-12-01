@@ -20,8 +20,13 @@ import {
   AlertCircle,
   ImageIcon,
   Sparkles,
+  LayoutGrid,
+  List,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import AdminLayout from "../AdminLayout";
+import { resolveMediaUrl } from "../../lib/media";
 import {
   getAdminProducts,
   createProduct,
@@ -39,6 +44,7 @@ const emptyProduct = {
   summary: "",
   description: "",
   price: "Starting from ₹9,999",
+  offer: "",
   technologies: ["Next.js", "React", "Node.js", "MySQL", "Tailwind CSS"],
   features: [
     "High-speed responsive web application",
@@ -65,6 +71,9 @@ export default function AdminProductsPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [viewMode, setViewMode] = useState("table");
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 6;
 
   const loadProducts = useCallback(async () => {
     setIsLoading(true);
@@ -194,6 +203,7 @@ export default function AdminProductsPage() {
       summary: prod.summary || "",
       description: prod.description || "",
       price: prod.price || "Starting from ₹9,999",
+      offer: prod.offer || "",
       technologies: prod.technologies || [],
       features: prod.features || [],
       liveUrl: prod.liveUrl || "",
@@ -224,13 +234,21 @@ export default function AdminProductsPage() {
         (prod.title || "").toLowerCase().includes(q) ||
         (prod.category || "").toLowerCase().includes(q) ||
         (prod.summary || "").toLowerCase().includes(q) ||
-        (prod.price || "").toLowerCase().includes(q);
+        (prod.price || "").toLowerCase().includes(q) ||
+        (prod.offer || "").toLowerCase().includes(q);
 
       const matchStatus = statusFilter === "All" || prod.status === statusFilter;
 
       return matchSearch && matchStatus;
     });
   }, [products, search, statusFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIdx = (safePage - 1) * pageSize;
+  const paginatedProducts = useMemo(() => {
+    return filteredProducts.slice(startIdx, startIdx + pageSize);
+  }, [filteredProducts, startIdx, pageSize]);
 
   return (
     <AdminLayout>
@@ -361,6 +379,21 @@ export default function AdminProductsPage() {
                   />
                 </div>
 
+                {/* Offer / Discount */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                    <Tag size={13} className="text-[#F87000]" />
+                    <span>Offer / Discount Badge</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={form.offer}
+                    onChange={(e) => setForm({ ...form, offer: e.target.value })}
+                    placeholder="e.g., 20% OFF, Flat ₹2,000 OFF, Launch Offer"
+                    className="w-full rounded-xl border border-white/10 bg-[#090D16] px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+
                 {/* Live Website Link */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2 flex items-center justify-between">
@@ -434,7 +467,7 @@ export default function AdminProductsPage() {
                     <div className="mt-2 flex items-center gap-2">
                       <div className="h-8 w-8 relative rounded bg-white/10 overflow-hidden border border-white/10">
                         <img
-                          src={form.imageUrl}
+                          src={resolveMediaUrl(form.imageUrl)}
                           alt="Preview"
                           className="h-full w-full object-cover"
                           onError={(e) => {
@@ -636,26 +669,63 @@ export default function AdminProductsPage() {
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search products by title, category, pricing..."
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setCurrentPage(1);
+              }}
+              placeholder="Search products by title, category, pricing, offer..."
               className="w-full rounded-xl border border-white/10 bg-[#090D16] pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
             />
           </div>
 
-          <div className="flex items-center gap-2">
-            {["All", "Published", "Draft"].map((status) => (
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              {["All", "Published", "Draft"].map((status) => (
+                <button
+                  key={status}
+                  onClick={() => {
+                    setStatusFilter(status);
+                    setCurrentPage(1);
+                  }}
+                  className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    statusFilter === status
+                      ? "bg-emerald-600 text-white shadow"
+                      : "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  {status}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center rounded-lg border border-white/10 bg-[#090D16] p-0.5">
               <button
-                key={status}
-                onClick={() => setStatusFilter(status)}
-                className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
-                  statusFilter === status
-                    ? "bg-emerald-600 text-white shadow"
-                    : "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
+                type="button"
+                onClick={() => setViewMode("table")}
+                title="Table View"
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                  viewMode === "table"
+                    ? "bg-blue-600 text-white"
+                    : "text-slate-400 hover:text-white"
                 }`}
               >
-                {status}
+                <List size={13} />
+                <span>Table</span>
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => setViewMode("grid")}
+                title="Card View"
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                  viewMode === "grid"
+                    ? "bg-blue-600 text-white"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <LayoutGrid size={13} />
+                <span>Grid</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -669,118 +739,291 @@ export default function AdminProductsPage() {
             <p className="text-xs text-slate-400 mt-1">Try adjusting your search or add a new product above.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredProducts.map((prod) => (
-              <div
-                key={prod.id}
-                className="rounded-2xl border border-white/10 bg-[#090D16] p-5 shadow-xl flex flex-col justify-between relative group hover:border-emerald-500/30 transition-all"
-              >
-                <div>
-                  {/* Top Badges & Status */}
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
-                      {prod.category}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                        prod.status === "Published"
-                          ? "bg-blue-500/10 text-blue-400 border border-blue-500/20"
-                          : "bg-amber-500/10 text-amber-400 border border-amber-500/20"
+          <>
+            {viewMode === "table" ? (
+              <div className="overflow-x-auto rounded-2xl border border-white/10 bg-[#090D16] shadow-xl">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-white/10 bg-white/[0.03] text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                      <th className="py-3.5 px-4">Product</th>
+                      <th className="py-3.5 px-4">Category</th>
+                      <th className="py-3.5 px-4">Price</th>
+                      <th className="py-3.5 px-4">Offer</th>
+                      <th className="py-3.5 px-4">Status</th>
+                      <th className="py-3.5 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {paginatedProducts.map((prod) => (
+                      <tr key={prod.id} className="hover:bg-white/[0.02] transition">
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-3">
+                            <div className="h-11 w-14 shrink-0 rounded-lg bg-[#0F172A] border border-white/10 overflow-hidden flex items-center justify-center">
+                              {prod.imageUrl ? (
+                                <img
+                                  src={resolveMediaUrl(prod.imageUrl)}
+                                  alt={prod.title}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <Package size={16} className="text-slate-500" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="font-bold text-white truncate max-w-[240px]">{prod.title}</p>
+                              <p className="text-[11px] text-slate-500 truncate max-w-[240px]">{prod.slug}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 whitespace-nowrap">
+                            {prod.category}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 font-mono font-semibold text-white whitespace-nowrap">
+                          {prod.price || "Contact"}
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          {prod.offer ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#F87000]/15 border border-[#F87000]/30 text-[#F87000]">
+                              <Tag size={10} />
+                              <span>{prod.offer}</span>
+                            </span>
+                          ) : (
+                            <span className="text-slate-600">—</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                              prod.status === "Published"
+                                ? "bg-blue-500/10 text-blue-400 border border-blue-500/20"
+                                : "bg-amber-500/10 text-amber-400 border border-amber-500/20"
+                            }`}
+                          >
+                            {prod.status}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {prod.liveUrl && (
+                              <a
+                                href={prod.liveUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Open Live Website"
+                                className="p-1.5 rounded-lg text-emerald-400 hover:bg-emerald-500/10 transition"
+                              >
+                                <ExternalLink size={14} />
+                              </a>
+                            )}
+                            <button
+                              onClick={() => setViewingProduct(prod)}
+                              title="View Details"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                            >
+                              <Eye size={14} />
+                            </button>
+                            <button
+                              onClick={() => handleEdit(prod)}
+                              title="Edit Product"
+                              className="p-1.5 rounded-lg text-blue-400 hover:bg-blue-500/10 transition cursor-pointer"
+                            >
+                              <Edit size={14} />
+                            </button>
+                            <button
+                              onClick={() => handleDelete(prod.id)}
+                              title="Delete Product"
+                              className="p-1.5 rounded-lg text-red-400 hover:bg-red-500/10 transition cursor-pointer"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {paginatedProducts.map((prod) => (
+                  <div
+                    key={prod.id}
+                    className="rounded-2xl border border-white/10 bg-[#090D16] p-5 shadow-xl flex flex-col justify-between relative group hover:border-emerald-500/30 transition-all"
+                  >
+                    <div>
+                      {prod.imageUrl && (
+                        <div className="mb-3 h-36 w-full rounded-xl overflow-hidden border border-white/10 bg-[#0F172A]">
+                          <img
+                            src={resolveMediaUrl(prod.imageUrl)}
+                            alt={prod.title}
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                      )}
+                      {/* Top Badges & Status */}
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+                          {prod.category}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                            prod.status === "Published"
+                              ? "bg-blue-500/10 text-blue-400 border border-blue-500/20"
+                              : "bg-amber-500/10 text-amber-400 border border-amber-500/20"
+                          }`}
+                        >
+                          {prod.status}
+                        </span>
+                      </div>
+
+                      {/* Title & Label */}
+                      <h3 className="text-lg font-bold text-white group-hover:text-emerald-300 transition-colors">
+                        {prod.title}
+                      </h3>
+                      {prod.label && (
+                        <p className="text-[11px] text-[#F87000] font-medium mt-0.5">{prod.label}</p>
+                      )}
+
+                      <p className="text-xs text-slate-400 mt-2.5 line-clamp-2 leading-relaxed">
+                        {prod.summary}
+                      </p>
+
+                      {/* Price & Offer Tags */}
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/5 border border-white/5 text-xs font-semibold text-slate-300">
+                          <span className="text-[#F87000]">Pricing:</span>
+                          <span className="font-mono text-white">{prod.price || "Contact for Quote"}</span>
+                        </div>
+                        {prod.offer && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#F87000]/15 border border-[#F87000]/30 text-xs font-bold text-[#F87000]">
+                            <Tag size={11} />
+                            <span>{prod.offer}</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Tech stack badges */}
+                      <div className="mt-3 flex flex-wrap gap-1">
+                        {(prod.technologies || []).slice(0, 4).map((tech) => (
+                          <span
+                            key={tech}
+                            className="px-2 py-0.5 text-[10px] font-mono rounded bg-white/[0.03] text-slate-400 border border-white/5"
+                          >
+                            {tech}
+                          </span>
+                        ))}
+                        {(prod.technologies || []).length > 4 && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-white/[0.03] text-slate-500">
+                            +{(prod.technologies || []).length - 4}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Bottom Links & Actions */}
+                    <div className="mt-5 pt-4 border-t border-white/5 space-y-3">
+                      {prod.liveUrl ? (
+                        <a
+                          href={prod.liveUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 hover:text-white text-xs font-semibold transition"
+                        >
+                          <Globe size={13} />
+                          <span>Go to Website (Live Product)</span>
+                          <ExternalLink size={12} />
+                        </a>
+                      ) : (
+                        <div className="text-[11px] text-slate-500 text-center py-1.5 italic">
+                          No live website URL configured
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between text-xs">
+                        <button
+                          onClick={() => setViewingProduct(prod)}
+                          className="text-slate-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Eye size={13} />
+                          <span>Details</span>
+                        </button>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => handleEdit(prod)}
+                            className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300 px-2 py-1 rounded hover:bg-blue-500/10 transition cursor-pointer"
+                          >
+                            <Edit size={13} />
+                            <span>Edit</span>
+                          </button>
+
+                          <button
+                            onClick={() => handleDelete(prod.id)}
+                            className="inline-flex items-center gap-1 text-red-400 hover:text-red-300 px-2 py-1 rounded hover:bg-red-500/10 transition cursor-pointer"
+                          >
+                            <Trash2 size={13} />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Admin Pagination Bar */}
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2 border-t border-white/10">
+              <p className="text-xs text-slate-400">
+                Showing <span className="font-semibold text-white">{startIdx + 1}</span>–
+                <span className="font-semibold text-white">
+                  {Math.min(startIdx + pageSize, filteredProducts.length)}
+                </span>{" "}
+                of <span className="font-semibold text-white">{filteredProducts.length}</span> products
+              </p>
+
+              {totalPages > 1 && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/5 text-slate-300 hover:bg-white/10 border border-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                  >
+                    <ChevronLeft size={14} />
+                    <span>Prev</span>
+                  </button>
+
+                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
+                    <button
+                      key={pageNum}
+                      type="button"
+                      onClick={() => setCurrentPage(pageNum)}
+                      className={`w-8 h-8 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        pageNum === safePage
+                          ? "bg-emerald-600 text-white shadow"
+                          : "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white border border-white/10"
                       }`}
                     >
-                      {prod.status}
-                    </span>
-                  </div>
-
-                  {/* Title & Label */}
-                  <h3 className="text-lg font-bold text-white group-hover:text-emerald-300 transition-colors">
-                    {prod.title}
-                  </h3>
-                  {prod.label && (
-                    <p className="text-[11px] text-[#F87000] font-medium mt-0.5">{prod.label}</p>
-                  )}
-
-                  <p className="text-xs text-slate-400 mt-2.5 line-clamp-2 leading-relaxed">
-                    {prod.summary}
-                  </p>
-
-                  {/* Price Tag */}
-                  <div className="mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/5 border border-white/5 text-xs font-semibold text-slate-300">
-                    <span className="text-[#F87000]">Pricing:</span>
-                    <span className="font-mono text-white">{prod.price || "Contact for Quote"}</span>
-                  </div>
-
-                  {/* Tech stack badges */}
-                  <div className="mt-3 flex flex-wrap gap-1">
-                    {(prod.technologies || []).slice(0, 4).map((tech) => (
-                      <span
-                        key={tech}
-                        className="px-2 py-0.5 text-[10px] font-mono rounded bg-white/[0.03] text-slate-400 border border-white/5"
-                      >
-                        {tech}
-                      </span>
-                    ))}
-                    {(prod.technologies || []).length > 4 && (
-                      <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-white/[0.03] text-slate-500">
-                        +{(prod.technologies || []).length - 4}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Bottom Links & Actions */}
-                <div className="mt-5 pt-4 border-t border-white/5 space-y-3">
-                  
-                  {/* Go to Product Live Website Link */}
-                  {prod.liveUrl ? (
-                    <a
-                      href={prod.liveUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 hover:text-white text-xs font-semibold transition"
-                    >
-                      <Globe size={13} />
-                      <span>Go to Website (Live Product)</span>
-                      <ExternalLink size={12} />
-                    </a>
-                  ) : (
-                    <div className="text-[11px] text-slate-500 text-center py-1.5 italic">
-                      No live website URL configured
-                    </div>
-                  )}
-
-                  {/* Edit & Delete Bar */}
-                  <div className="flex items-center justify-between text-xs">
-                    <button
-                      onClick={() => setViewingProduct(prod)}
-                      className="text-slate-400 hover:text-white inline-flex items-center gap-1"
-                    >
-                      <Eye size={13} />
-                      <span>Details</span>
+                      {pageNum}
                     </button>
+                  ))}
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => handleEdit(prod)}
-                        className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300 px-2 py-1 rounded hover:bg-blue-500/10 transition"
-                      >
-                        <Edit size={13} />
-                        <span>Edit</span>
-                      </button>
-
-                      <button
-                        onClick={() => handleDelete(prod.id)}
-                        className="inline-flex items-center gap-1 text-red-400 hover:text-red-300 px-2 py-1 rounded hover:bg-red-500/10 transition"
-                      >
-                        <Trash2 size={13} />
-                        <span>Delete</span>
-                      </button>
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/5 text-slate-300 hover:bg-white/10 border border-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                  >
+                    <span>Next</span>
+                    <ChevronRight size={14} />
+                  </button>
                 </div>
-              </div>
-            ))}
-          </div>
+              )}
+            </div>
+          </>
         )}
 
         {/* View Details Modal */}

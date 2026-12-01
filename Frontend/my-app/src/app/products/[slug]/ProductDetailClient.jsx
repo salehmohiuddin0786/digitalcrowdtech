@@ -28,14 +28,16 @@ import {
   Target,
   TrendingUp,
   Award,
+  Tag,
 } from "lucide-react";
+import { resolveMediaUrl } from "../../lib/media";
 
 export default function ProductDetailClient({ product, allProducts = [] }) {
   const [selectedImage, setSelectedImage] = useState(null);
   const [activeGalleryIndex, setActiveGalleryIndex] = useState(0);
   const carouselRef = useRef(null);
 
-  const screenshots = Array.isArray(product.screenshots) && product.screenshots.length > 0
+  const rawScreenshots = Array.isArray(product.screenshots) && product.screenshots.length > 0
     ? product.screenshots
     : [
         {
@@ -63,6 +65,11 @@ export default function ProductDetailClient({ product, allProducts = [] }) {
           tag: "Analytics",
         },
       ];
+
+  const screenshots = rawScreenshots.map((shot) => ({
+    ...shot,
+    url: resolveMediaUrl(shot.url),
+  }));
 
   const pricingPlans = Array.isArray(product.pricingPlans) && product.pricingPlans.length > 0
     ? product.pricingPlans
@@ -248,6 +255,13 @@ export default function ProductDetailClient({ product, allProducts = [] }) {
                   <ShieldCheck size={13} />
                   <span>100% Code Ownership</span>
                 </span>
+
+                {product.offer && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-bold bg-gradient-to-r from-[#F87000] to-orange-600 text-white shadow-md">
+                    <Tag size={12} />
+                    <span>{product.offer}</span>
+                  </span>
+                )}
               </div>
 
               {/* Title */}

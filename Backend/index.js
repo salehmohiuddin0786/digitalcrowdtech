@@ -77,8 +77,16 @@ const upload = multer({
   },
 });
 
-// Serve uploaded files statically
-app.use("/uploads", express.static(uploadsDir));
+// Serve uploaded files statically (allow cross-origin image embedding)
+app.use(
+  "/uploads",
+  (req, res, next) => {
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    next();
+  },
+  express.static(uploadsDir)
+);
 
 // Comprehensive Allowed Origins List
 const defaultAllowedOrigins = [
@@ -354,6 +362,7 @@ const Product = sequelize.define(
     summary: { type: DataTypes.TEXT, allowNull: false },
     description: { type: DataTypes.TEXT("long"), allowNull: false },
     price: { type: DataTypes.STRING, defaultValue: "Starting from ₹9,999" },
+    offer: { type: DataTypes.STRING },
     technologies: { type: DataTypes.TEXT },
     features: { type: DataTypes.TEXT },
     screenshots: { type: DataTypes.TEXT },
@@ -1267,7 +1276,15 @@ app.post("/api/admin/upload", requireAdmin, (req, res) => {
       return res.status(400).json({ ok: false, message: "No image file provided." });
     }
     const relativeUrl = `/uploads/${req.file.filename}`;
-    return res.json({ ok: true, url: relativeUrl, filename: req.file.filename });
+    const proto = req.headers["x-forwarded-proto"] || req.protocol || "http";
+    const host = req.headers["x-forwarded-host"] || req.get("host");
+    const backendBase = process.env.BACKEND_URL
+      ? process.env.BACKEND_URL.replace(/\/$/, "")
+      : host
+      ? `${proto}://${host}`
+      : "";
+    const fullUrl = backendBase ? `${backendBase}${relativeUrl}` : relativeUrl;
+    return res.json({ ok: true, url: fullUrl, relativeUrl, filename: req.file.filename });
   });
 });
 
@@ -3814,6 +3831,7 @@ app.post("/api/admin/products", requireAdmin, async (req, res) => {
       summary: sanitize(req.body.summary),
       description: sanitize(req.body.description),
       price: sanitize(req.body.price) || "Starting from ₹9,999",
+      offer: sanitize(req.body.offer),
       technologies: typeof req.body.technologies === "string" ? req.body.technologies : JSON.stringify(req.body.technologies || []),
       features: typeof req.body.features === "string" ? req.body.features : JSON.stringify(req.body.features || []),
       screenshots: typeof req.body.screenshots === "string" ? req.body.screenshots : JSON.stringify(req.body.screenshots || []),
@@ -3851,6 +3869,7 @@ app.put("/api/admin/products/:id", requireAdmin, async (req, res) => {
       summary: sanitize(req.body.summary) || product.summary,
       description: sanitize(req.body.description) || product.description,
       price: sanitize(req.body.price) || product.price,
+      offer: req.body.offer !== undefined ? sanitize(req.body.offer) : product.offer,
       technologies: typeof req.body.technologies === "string" ? req.body.technologies : JSON.stringify(req.body.technologies || []),
       features: typeof req.body.features === "string" ? req.body.features : JSON.stringify(req.body.features || []),
       screenshots: req.body.screenshots !== undefined ? (typeof req.body.screenshots === "string" ? req.body.screenshots : JSON.stringify(req.body.screenshots)) : product.screenshots,
@@ -4068,6 +4087,7 @@ const startServer = async () => {
     await sequelize.query("ALTER TABLE `products` ADD COLUMN `screenshots` TEXT;").catch(() => {});
     await sequelize.query("ALTER TABLE `products` ADD COLUMN `pricingPlans` TEXT;").catch(() => {});
     await sequelize.query("ALTER TABLE `products` ADD COLUMN `overview` TEXT;").catch(() => {});
+    await sequelize.query("ALTER TABLE `products` ADD COLUMN `offer` VARCHAR(255) NULL;").catch(() => {});
     // Initialize receipt system model and sync table
     receiptSystem.init(sequelize, DataTypes);
     await sequelize.sync({ alter: false }).catch(() => {});

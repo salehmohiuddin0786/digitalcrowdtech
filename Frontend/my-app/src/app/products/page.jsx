@@ -1,38 +1,16 @@
 import React from "react";
 import Link from "next/link";
-import Image from "next/image";
 import {
   ArrowRight,
-  ExternalLink,
   CheckCircle2,
   Package,
-  Layers,
-  Database,
-  Server,
-  Globe,
-  Sparkles,
-  ShieldCheck,
-  Zap,
-  Check,
-  ShoppingBag,
-  Code2,
 } from "lucide-react";
 import SectionHeading from "../Component/SectionHeading";
 import WhyChooseSection from "../Component/WhyChooseSection";
+import ProductsClient from "./ProductsClient";
 import { PRODUCTS } from "../data/products";
 
-function isLogoImage(url) {
-  if (!url || typeof url !== "string") return false;
-  const clean = url.toLowerCase();
-  return (
-    clean.includes("logo") ||
-    clean.includes("brand") ||
-    clean.includes("icon") ||
-    clean.includes("monogram") ||
-    clean.includes("ruchi-logo") ||
-    clean.endsWith("/logo.png")
-  );
-}
+export const dynamic = "force-dynamic";
 
 export const metadata = {
   title: "Turnkey Digital Products & SaaS Web Applications | Digital Crowd Technologies",
@@ -46,7 +24,7 @@ export const metadata = {
 async function getProductsData() {
   try {
     const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5001";
-    const res = await fetch(`${apiBase}/api/products`, { next: { revalidate: 30 } });
+    const res = await fetch(`${apiBase}/api/products`, { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
       if (data.ok && Array.isArray(data.items) && data.items.length > 0) {
@@ -115,170 +93,7 @@ export default async function ProductsPage() {
             subtitle="Click 'Live Storefront Demo' to test running applications, explore order states, or request customized deployment."
           />
 
-          <div className="space-y-8">
-            {productList.map((product, idx) => {
-              const isExternal = product.liveUrl && product.liveUrl.startsWith("http");
-
-              return (
-                <div
-                  key={product.id || idx}
-                  className="rounded-3xl glass-card-premium p-6 sm:p-8 lg:p-10 shadow-2xl relative overflow-hidden group"
-                >
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-                    
-                    {/* Left Thumbnail Media Box */}
-                    <div className="lg:col-span-4 relative rounded-2xl bg-[#070D18] border border-white/10 [html.light_&]:border-slate-200 overflow-hidden min-h-[220px] aspect-[4/3] flex items-center justify-center">
-                      <span className="absolute top-3 left-3 z-20 text-[10px] font-mono uppercase tracking-wider font-semibold px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 backdrop-blur-md">
-                        Turnkey Product
-                      </span>
-
-                      {product.imageUrl ? (
-                        isLogoImage(product.imageUrl) ? (
-                          <>
-                            {/* Ambient blurred backdrop that 100% covers the container */}
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={product.imageUrl}
-                              alt=""
-                              aria-hidden="true"
-                              className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-40 scale-125 filter pointer-events-none"
-                            />
-                            <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-black/40 to-[#0B1220]/90 pointer-events-none" />
-                            <div className="relative z-10 w-full h-full flex items-center justify-center p-6">
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img
-                                src={product.imageUrl}
-                                alt={product.title}
-                                className="max-h-[75%] max-w-[85%] w-auto h-auto object-contain drop-shadow-2xl transition-transform duration-300 group-hover:scale-105"
-                              />
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            {/* Full-bleed photo */}
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={product.imageUrl}
-                              alt={product.title}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                            />
-                            <div className="absolute inset-0 bg-gradient-to-t from-[#0B1220] via-black/30 to-transparent pointer-events-none" />
-                          </>
-                        )
-                      ) : (
-                        <div className="flex flex-col items-center justify-center p-6 text-center">
-                          <div className="w-16 h-16 rounded-2xl bg-[#16223A] [html.light_&]:bg-white flex items-center justify-center text-[#2F7DE1] shadow-lg mb-3 border border-[#26344F] [html.light_&]:border-slate-200 group-hover:scale-105 transition-transform">
-                            <ShoppingBag size={32} className="text-[#2F7DE1]" />
-                          </div>
-                          <span className="text-xs font-bold text-white [html.light_&]:text-[#0A2540]">
-                            {product.category}
-                          </span>
-                        </div>
-                      )}
-
-                      {product.liveUrl && (
-                        <div className="absolute bottom-3 left-3 right-3 z-20 flex items-center justify-between text-[11px] font-semibold text-emerald-300 bg-black/60 backdrop-blur-md border border-emerald-500/30 px-2.5 py-1 rounded-md">
-                          <span className="flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                            Live Demo
-                          </span>
-                          <ExternalLink size={11} />
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Right Product Details */}
-                    <div className="lg:col-span-8 space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h2 className="text-xl sm:text-2xl font-extrabold text-white [html.light_&]:text-[#0A2540]">
-                          {product.title}
-                        </h2>
-                        {product.label && (
-                          <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300">
-                            {product.label}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Pricing Row */}
-                      <div className="flex flex-wrap items-center gap-3">
-                        <span className="text-2xl sm:text-3xl font-extrabold text-[#F87000]">
-                          {product.price || "Starting from ₹14,999"}
-                        </span>
-                        <span className="text-xs text-slate-400 [html.light_&]:text-slate-500">
-                          Production-grade architecture
-                        </span>
-                      </div>
-
-                      <p className="text-sm text-slate-300 [html.light_&]:text-slate-600 leading-relaxed">
-                        {product.description || product.summary}
-                      </p>
-
-                      {/* Capabilities */}
-                      {product.features && product.features.length > 0 && (
-                        <div>
-                          <span className="text-xs font-semibold uppercase tracking-wider text-[#2F7DE1] block mb-2">
-                            Core Modules &amp; Capabilities:
-                          </span>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300 [html.light_&]:text-slate-600">
-                            {product.features.slice(0, 6).map((feat, fIdx) => (
-                              <div key={fIdx} className="flex items-start gap-2">
-                                <CheckCircle2 size={14} className="text-blue-400 shrink-0 mt-0.5" />
-                                <span className="line-clamp-1">{feat}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Action Links */}
-                      <div className="pt-4 flex flex-wrap items-center gap-3">
-                        <Link
-                          href={`/products/${product.slug}`}
-                          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-200 [html.light_&]:text-slate-700 bg-white/[0.05] [html.light_&]:bg-slate-100 hover:bg-white/[0.1] [html.light_&]:hover:bg-slate-200 border border-white/10 [html.light_&]:border-slate-300 rounded-xl transition"
-                        >
-                          <span>Explore Product</span>
-                          <ArrowRight size={14} />
-                        </Link>
-
-                        <Link
-                          href={`/checkout?product=${product.slug}`}
-                          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-gradient-to-r from-[#F87000] to-orange-600 hover:from-orange-500 hover:to-orange-600 rounded-xl shadow-lg shadow-orange-500/20 transition"
-                        >
-                          <ShoppingBag size={14} />
-                          <span>Buy Now</span>
-                        </Link>
-
-                        {product.liveUrl && (
-                          <a
-                            href={product.liveUrl}
-                            target={isExternal ? "_blank" : undefined}
-                            rel={isExternal ? "noopener noreferrer" : undefined}
-                            className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 rounded-xl transition"
-                          >
-                            <span>Live Demo</span>
-                            <ExternalLink size={13} />
-                          </a>
-                        )}
-
-                        {product.caseStudyUrl && (
-                          <Link
-                            href={product.caseStudyUrl}
-                            className="text-xs font-semibold text-blue-400 hover:text-blue-300 inline-flex items-center gap-1 ml-auto"
-                          >
-                            <span>Case Study</span>
-                            <ArrowRight size={12} />
-                          </Link>
-                        )}
-                      </div>
-
-                    </div>
-
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <ProductsClient products={productList} />
         </div>
       </section>
 
