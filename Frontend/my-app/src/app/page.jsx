@@ -35,6 +35,7 @@ import ClientProofsSection from "./Component/ClientProofsSection";
 import PricingScopeCalculator from "./Component/PricingScopeCalculator";
 import WhatWeBuildSection from "./Component/WhatWeBuildSection";
 import WhyChooseSection from "./Component/WhyChooseSection";
+import HomeOffersSection from "./Component/HomeOffersSection";
 import { COMPANY } from "./data/company";
 import { PRODUCTS } from "./data/products";
 import { SERVICES } from "./data/services";
@@ -220,7 +221,10 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* 3. SOLUTIONS & SERVICES: WHAT WE BUILD (PRODUCTS + SERVICES) */}
+      {/* 3. DYNAMIC SPECIAL OFFERS & FEATURED DEALS */}
+      <HomeOffersSection />
+
+      {/* 4. SOLUTIONS & SERVICES: WHAT WE BUILD (PRODUCTS + SERVICES) */}
       <WhatWeBuildSection services={SERVICES} products={PRODUCTS} />
 
       <OurWorkShowcase />

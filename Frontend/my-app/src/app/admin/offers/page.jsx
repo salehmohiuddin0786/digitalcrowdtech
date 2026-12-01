@@ -26,18 +26,26 @@ import {
   ArrowRight,
   ShieldCheck,
   Percent,
+  Upload,
+  Clock,
+  Eye,
+  History,
 } from "lucide-react";
 import AdminLayout from "../AdminLayout";
+import { resolveMediaUrl } from "../../lib/media";
 import {
   verifyAdmin,
   getAdminOffers,
   getAdminOfferAnalytics,
   getAdminOfferRedemptions,
+  getAdminOfferAuditLogs,
   createAdminOffer,
   updateAdminOffer,
   deleteAdminOffer,
   toggleAdminOfferStatus,
+  duplicateAdminOffer,
   getAdminProducts,
+  uploadProjectImage,
 } from "../adminData";
 
 const formatDate = (val) => {
@@ -63,14 +71,16 @@ export default function AdminOffersPage() {
   const [offers, setOffers] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [redemptions, setRedemptions] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
   const [products, setProducts] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
+  const [isUploadingBanner, setIsUploadingBanner] = useState(false);
   const [message, setMessage] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
   // Filter & Search states
-  const [activeTab, setActiveTab] = useState("offers"); // "offers" | "redemptions"
+  const [activeTab, setActiveTab] = useState("offers"); // "offers" | "redemptions" | "audit"
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL"); // "ALL", "ACTIVE", "EXPIRED", "INACTIVE"
   const [copiedCode, setCopiedCode] = useState("");
@@ -98,9 +108,20 @@ export default function AdminOffersPage() {
     expiryDate: toInputDate(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)),
     isActive: true,
     bannerText: "",
+    bannerImage: "",
+    priority: 0,
+    applicableCategories: [],
     restrictedProductIds: [],
   };
   const [formData, setFormData] = useState(initialForm);
+
+  const productCategories = useMemo(() => {
+    const set = new Set();
+    products.forEach((p) => {
+      if (p.category) set.add(p.category);
+    });
+    return Array.from(set);
+  }, [products]);
 
   // Load All Data
   const loadData = async () => {
@@ -115,18 +136,20 @@ export default function AdminOffersPage() {
         return;
       }
 
-      const [offersData, analyticsData, redemptionsData, productsData] =
+      const [offersData, analyticsData, redemptionsData, productsData, logsData] =
         await Promise.all([
           getAdminOffers(),
           getAdminOfferAnalytics(),
           getAdminOfferRedemptions(),
           getAdminProducts(),
+          getAdminOfferAuditLogs(),
         ]);
 
       setOffers(offersData);
       setAnalytics(analyticsData);
       setRedemptions(redemptionsData);
       setProducts(productsData);
+      setAuditLogs(logsData);
     } catch (err) {
       setErrorMsg(err.message || "Failed to load offers data.");
     } finally {
@@ -177,9 +200,39 @@ export default function AdminOffersPage() {
       expiryDate: toInputDate(offer.expiryDate),
       isActive: Boolean(offer.isActive),
       bannerText: offer.bannerText || "",
+      bannerImage: offer.bannerImage || "",
+      priority: Number(offer.priority || 0),
+      applicableCategories: Array.isArray(offer.applicableCategories) ? offer.applicableCategories : [],
       restrictedProductIds: (offer.serviceMappings || []).map((m) => m.productId),
     });
     setShowModal(true);
+  };
+
+  const handleDuplicateOffer = async (offer) => {
+    try {
+      setActionLoading(true);
+      await duplicateAdminOffer(offer.id);
+      setMessage(`Offer "${offer.title}" duplicated successfully.`);
+      await loadData();
+    } catch (err) {
+      setErrorMsg(err.message || "Failed to duplicate offer.");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleBannerUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploadingBanner(true);
+    try {
+      const url = await uploadProjectImage(file);
+      setFormData((prev) => ({ ...prev, bannerImage: url }));
+    } catch (err) {
+      setErrorMsg(err.message || "Failed to upload banner image.");
+    } finally {
+      setIsUploadingBanner(false);
+    }
   };
 
   // Toggle Active Status
@@ -231,6 +284,9 @@ export default function AdminOffersPage() {
         expiryDate: new Date(formData.expiryDate).toISOString(),
         isActive: Boolean(formData.isActive),
         bannerText: formData.bannerText ? formData.bannerText.trim() : null,
+        bannerImage: formData.bannerImage ? formData.bannerImage.trim() : null,
+        priority: Number(formData.priority || 0),
+        applicableCategories: formData.applicableCategories || [],
         restrictedProductIds: formData.restrictedProductIds,
       };
 
@@ -278,9 +334,11 @@ export default function AdminOffersPage() {
 
       const now = new Date();
       const isExpired = off.expiryDate && new Date(off.expiryDate) < now;
+      const isScheduled = off.startDate && new Date(off.startDate) > now;
 
       let matchStatus = true;
-      if (statusFilter === "ACTIVE") matchStatus = off.isActive && !isExpired;
+      if (statusFilter === "ACTIVE") matchStatus = off.isActive && !isExpired && !isScheduled;
+      if (statusFilter === "SCHEDULED") matchStatus = off.isActive && isScheduled && !isExpired;
       if (statusFilter === "EXPIRED") matchStatus = isExpired;
       if (statusFilter === "INACTIVE") matchStatus = !off.isActive;
 
@@ -354,80 +412,87 @@ export default function AdminOffersPage() {
           </div>
         )}
 
-        {/* 5 Analytics Metric Cards */}
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-          <div className="rounded-2xl border border-[#26344F] bg-[#101A2E] p-4.5">
+        {/* Dashboard Overview Cards */}
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-6">
+          <div className="rounded-2xl border border-[#26344F] bg-[#101A2E] p-4">
+            <div className="flex items-center justify-between text-slate-400">
+              <span className="text-xs font-medium">Total Offers</span>
+              <div className="p-2 rounded-lg bg-slate-500/10 text-slate-300">
+                <Layers size={15} />
+              </div>
+            </div>
+            <div className="mt-2.5 text-2xl font-black text-white">
+              {analytics?.totalOffers ?? offers.length}
+            </div>
+            <p className="mt-1 text-[11px] text-slate-400">All campaigns</p>
+          </div>
+
+          <div className="rounded-2xl border border-[#26344F] bg-[#101A2E] p-4">
             <div className="flex items-center justify-between text-slate-400">
               <span className="text-xs font-medium">Active Offers</span>
               <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400">
-                <Tag size={16} />
+                <Tag size={15} />
               </div>
             </div>
-            <div className="mt-3 text-2xl font-black text-white">
-              {analytics?.totalActiveOffers ?? 0}
+            <div className="mt-2.5 text-2xl font-black text-emerald-400">
+              {analytics?.activeOffers ?? analytics?.totalActiveOffers ?? 0}
             </div>
-            <p className="mt-1 text-[11px] text-emerald-400/80">
-              Live & ready at checkout
-            </p>
+            <p className="mt-1 text-[11px] text-emerald-400/80">Live &amp; valid now</p>
           </div>
 
-          <div className="rounded-2xl border border-[#26344F] bg-[#101A2E] p-4.5">
+          <div className="rounded-2xl border border-[#26344F] bg-[#101A2E] p-4">
             <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs font-medium">Coupons Created</span>
+              <span className="text-xs font-medium">Scheduled</span>
               <div className="p-2 rounded-lg bg-blue-500/10 text-blue-400">
-                <Ticket size={16} />
+                <Clock size={15} />
               </div>
             </div>
-            <div className="mt-3 text-2xl font-black text-white">
-              {analytics?.totalCouponsCreated ?? 0}
+            <div className="mt-2.5 text-2xl font-black text-blue-400">
+              {analytics?.scheduledOffers ?? 0}
             </div>
-            <p className="mt-1 text-[11px] text-slate-400">
-              Across all campaigns
-            </p>
+            <p className="mt-1 text-[11px] text-slate-400">Upcoming offers</p>
           </div>
 
-          <div className="rounded-2xl border border-[#26344F] bg-[#101A2E] p-4.5">
+          <div className="rounded-2xl border border-[#26344F] bg-[#101A2E] p-4">
             <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs font-medium">Redemptions</span>
-              <div className="p-2 rounded-lg bg-purple-500/10 text-purple-400">
-                <ShieldCheck size={16} />
+              <span className="text-xs font-medium">Expired</span>
+              <div className="p-2 rounded-lg bg-rose-500/10 text-rose-400">
+                <XCircle size={15} />
               </div>
             </div>
-            <div className="mt-3 text-2xl font-black text-white">
-              {analytics?.totalRedemptions ?? 0}
+            <div className="mt-2.5 text-2xl font-black text-rose-400">
+              {analytics?.expiredOffers ?? 0}
+            </div>
+            <p className="mt-1 text-[11px] text-slate-400">Past validity</p>
+          </div>
+
+          <div className="rounded-2xl border border-[#26344F] bg-[#101A2E] p-4">
+            <div className="flex items-center justify-between text-slate-400">
+              <span className="text-xs font-medium">Products w/ Offers</span>
+              <div className="p-2 rounded-lg bg-purple-500/10 text-purple-400">
+                <Sparkles size={15} />
+              </div>
+            </div>
+            <div className="mt-2.5 text-2xl font-black text-white">
+              {analytics?.productsWithOffers ?? 0}
             </div>
             <p className="mt-1 text-[11px] text-purple-400/80">
-              Successfully paid orders
+              Conv: {analytics?.conversionRate ?? 0}%
             </p>
           </div>
 
-          <div className="rounded-2xl border border-[#26344F] bg-[#101A2E] p-4.5">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs font-medium">Discount Expense</span>
-              <div className="p-2 rounded-lg bg-amber-500/10 text-amber-400">
-                <Percent size={16} />
-              </div>
-            </div>
-            <div className="mt-3 text-2xl font-black text-amber-300">
-              ₹{Number(analytics?.totalDiscountGiven || 0).toLocaleString("en-IN")}
-            </div>
-            <p className="mt-1 text-[11px] text-amber-400/70">
-              Customer savings passed
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-[#26344F] bg-[#101A2E] p-4.5 col-span-2 lg:col-span-1">
+          <div className="rounded-2xl border border-[#26344F] bg-[#101A2E] p-4">
             <div className="flex items-center justify-between text-slate-400">
               <span className="text-xs font-medium">Revenue via Offers</span>
               <div className="p-2 rounded-lg bg-orange-500/10 text-[#F87000]">
-                <TrendingUp size={16} />
+                <TrendingUp size={15} />
               </div>
             </div>
-            <div className="mt-3 text-2xl font-black text-[#F87000]">
+            <div className="mt-2.5 text-2xl font-black text-[#F87000]">
               ₹{Number(analytics?.revenueGenerated || 0).toLocaleString("en-IN")}
             </div>
             <p className="mt-1 text-[11px] text-orange-400/70">
-              PhonePe settled sales
+              {analytics?.couponsRedeemed ?? 0} redemptions
             </p>
           </div>
         </div>
@@ -459,9 +524,24 @@ export default function AdminOffersPage() {
               }`}
             >
               <ShieldCheck size={14} />
-              <span>Redemption Audit Log</span>
+              <span>Redemptions</span>
               <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-black/30">
                 {redemptions.length}
+              </span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab("audit")}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+                activeTab === "audit"
+                  ? "bg-[#F87000] text-white shadow-md shadow-orange-500/20"
+                  : "bg-white/5 text-slate-400 hover:text-white hover:bg-white/10"
+              }`}
+            >
+              <History size={14} />
+              <span>Audit Logs</span>
+              <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-black/30">
+                {auditLogs.length}
               </span>
             </button>
           </div>
@@ -578,6 +658,9 @@ export default function AdminOffersPage() {
                             <div className="font-bold text-emerald-400">
                               {off.discountType === "PERCENTAGE" && `${Number(off.discountValue)}% OFF`}
                               {off.discountType === "FIXED" && `₹${Number(off.discountValue).toLocaleString("en-IN")} FLAT`}
+                              {off.discountType === "SPECIAL_PRICE" && `SPECIAL ₹${Number(off.discountValue).toLocaleString("en-IN")}`}
+                              {off.discountType === "BOGO" && "BOGO OFFER"}
+                              {off.discountType === "CUSTOM" && "CUSTOM PROMO"}
                               {off.discountType === "FREE_SERVICE" && "100% FREE"}
                             </div>
                             <div className="text-[11px] text-slate-400">
@@ -665,10 +748,19 @@ export default function AdminOffersPage() {
                           </td>
 
                           <td className="px-5 py-4 text-right">
-                            <div className="flex items-center justify-end gap-2">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                onClick={() => handleDuplicateOffer(off)}
+                                disabled={actionLoading}
+                                className="p-1.5 rounded-lg border border-white/10 text-blue-400 hover:text-white hover:bg-blue-500/15 transition cursor-pointer"
+                                title="Duplicate Offer"
+                              >
+                                <Copy size={13} />
+                              </button>
+
                               <button
                                 onClick={() => handleOpenEdit(off)}
-                                className="p-1.5 rounded-lg border border-white/10 text-slate-300 hover:text-white hover:bg-white/10 transition"
+                                className="p-1.5 rounded-lg border border-white/10 text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
                                 title="Edit Offer"
                               >
                                 <Edit2 size={13} />
@@ -790,6 +882,54 @@ export default function AdminOffersPage() {
           </div>
         )}
 
+        {/* Tab 3: Offer Audit Logs */}
+        {activeTab === "audit" && (
+          <div className="overflow-hidden rounded-2xl border border-[#26344F] bg-[#101A2E]">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[#26344F] bg-[#0B1220]/60 text-slate-400 uppercase tracking-wider font-semibold">
+                  <tr>
+                    <th className="px-5 py-3.5">Action</th>
+                    <th className="px-4 py-3.5">Offer</th>
+                    <th className="px-4 py-3.5">Admin</th>
+                    <th className="px-4 py-3.5">Details</th>
+                    <th className="px-5 py-3.5">Timestamp</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1F293D]">
+                  {auditLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-6 py-12 text-center text-slate-400">
+                        No offer audit logs recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    auditLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-white/[0.02]">
+                        <td className="px-5 py-3.5">
+                          <span className="px-2 py-0.5 rounded bg-blue-500/10 border border-blue-500/20 text-blue-300 font-mono font-bold text-[10px]">
+                            {log.action}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 font-semibold text-white">
+                          {log.offerTitle || log.offerId}
+                        </td>
+                        <td className="px-4 py-3.5 text-slate-300">{log.adminEmail || "admin"}</td>
+                        <td className="px-4 py-3.5 text-slate-400 font-mono text-[11px] max-w-xs truncate">
+                          {log.details}
+                        </td>
+                        <td className="px-5 py-3.5 text-slate-400 text-[11px]">
+                          {formatDate(log.createdAt)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
         {/* Create / Edit Modal */}
         {showModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
@@ -870,7 +1010,10 @@ export default function AdminOffersPage() {
                     >
                       <option value="PERCENTAGE">Percentage (%) Off</option>
                       <option value="FIXED">Flat Fixed Amount (₹) Off</option>
-                      <option value="FREE_SERVICE">100% Free Service Promotion</option>
+                      <option value="SPECIAL_PRICE">Special Offer Price (₹)</option>
+                      <option value="BOGO">Buy One Get One (BOGO)</option>
+                      <option value="CUSTOM">Custom Promotional Offer</option>
+                      <option value="FREE_SERVICE">Free Service / Free Add-on</option>
                     </select>
                   </div>
 
@@ -1035,7 +1178,90 @@ export default function AdminOffersPage() {
                   </div>
                 </div>
 
-                {/* 6. Banner & Flags */}
+                {/* 6. Banner Image, Priority & Applicable Categories */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">
+                      Offer Banner / Image URL
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="https://... or upload banner image"
+                        value={formData.bannerImage}
+                        onChange={(e) => setFormData({ ...formData, bannerImage: e.target.value })}
+                        className="flex-1 rounded-xl border border-[#26344F] bg-[#101A2E] px-3 py-2 text-white placeholder-slate-500 focus:border-[#F87000] focus:outline-none"
+                      />
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10 transition">
+                        <Upload size={13} />
+                        <span>{isUploadingBanner ? "..." : "Upload"}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleBannerUpload}
+                          disabled={isUploadingBanner}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                    {formData.bannerImage && (
+                      <div className="mt-2 h-14 w-28 rounded-lg overflow-hidden border border-white/10">
+                        <img
+                          src={resolveMediaUrl(formData.bannerImage)}
+                          alt="Offer Banner"
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">
+                      Display Priority (Higher = Featured First)
+                    </label>
+                    <input
+                      type="number"
+                      value={formData.priority}
+                      onChange={(e) => setFormData({ ...formData, priority: Number(e.target.value) })}
+                      className="w-full rounded-xl border border-[#26344F] bg-[#101A2E] px-3 py-2 text-white focus:border-[#F87000] focus:outline-none"
+                    />
+                    {productCategories.length > 0 && (
+                      <div className="mt-2">
+                        <label className="block text-slate-300 font-semibold mb-1">
+                          Applicable Categories (Optional)
+                        </label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {productCategories.map((cat) => {
+                            const selected = (formData.applicableCategories || []).includes(cat);
+                            return (
+                              <button
+                                key={cat}
+                                type="button"
+                                onClick={() =>
+                                  setFormData((prev) => ({
+                                    ...prev,
+                                    applicableCategories: selected
+                                      ? prev.applicableCategories.filter((c) => c !== cat)
+                                      : [...(prev.applicableCategories || []), cat],
+                                  }))
+                                }
+                                className={`px-2 py-1 rounded-md text-[10px] font-semibold border transition cursor-pointer ${
+                                  selected
+                                    ? "bg-[#F87000]/20 border-[#F87000] text-[#F87000]"
+                                    : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                                }`}
+                              >
+                                {cat}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* 7. Banner & Flags */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-slate-300 font-semibold mb-1">

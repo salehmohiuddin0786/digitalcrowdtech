@@ -34,6 +34,8 @@ import {
   deleteProduct,
   uploadProductImage,
   verifyAdmin,
+  getAdminOffers,
+  createAdminOffer,
 } from "../adminData";
 
 const defaultPricingPlans = [
@@ -93,6 +95,14 @@ const emptyProduct = {
   description: "",
   price: "Starting from ₹9,999",
   offer: "",
+  offerEnabled: false,
+  offerId: "",
+  originalPrice: "",
+  offerPrice: "",
+  discountPercentage: "",
+  offerStartDate: "",
+  offerEndDate: "",
+  offerBadgeText: "",
   technologies: ["Next.js", "React", "Node.js", "MySQL", "Tailwind CSS"],
   features: [
     "High-speed responsive web application",
@@ -122,19 +132,42 @@ export default function AdminProductsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [viewMode, setViewMode] = useState("table");
   const [currentPage, setCurrentPage] = useState(1);
+  const [availableOffers, setAvailableOffers] = useState([]);
+  const [showQuickOffer, setShowQuickOffer] = useState(false);
+  const [quickOffer, setQuickOffer] = useState({
+    title: "",
+    discountType: "PERCENTAGE",
+    discountValue: 15,
+    couponCode: "",
+    isAutomatic: true,
+    bannerText: "",
+  });
+  const [quickOfferSaving, setQuickOfferSaving] = useState(false);
   const pageSize = 6;
 
   const loadProducts = useCallback(async () => {
     setIsLoading(true);
     try {
-      const data = await getAdminProducts();
+      const [data, offersList] = await Promise.all([
+        getAdminProducts(),
+        getAdminOffers(),
+      ]);
       setProducts(data);
+      setAvailableOffers(Array.isArray(offersList) ? offersList : []);
     } catch (error) {
       setMessage(error.message || "Unable to load products.");
     } finally {
       setIsLoading(false);
     }
   }, []);
+
+  // Only active & non-expired offers may be applied to a product
+  const validSelectableOffers = useMemo(() => {
+    const now = new Date();
+    return availableOffers.filter(
+      (o) => o.isActive && (!o.expiryDate || new Date(o.expiryDate) >= now)
+    );
+  }, [availableOffers]);
 
   useEffect(() => {
     const initializePage = async () => {
@@ -219,6 +252,27 @@ export default function AdminProductsPage() {
       return;
     }
 
+    if (form.offerEnabled) {
+      const orig = form.originalPrice !== "" ? Number(form.originalPrice) : null;
+      const offP = form.offerPrice !== "" ? Number(form.offerPrice) : null;
+      if (orig !== null && orig < 0) {
+        setMessage("Original price cannot be negative.");
+        return;
+      }
+      if (offP !== null && offP < 0) {
+        setMessage("Offer price cannot be negative.");
+        return;
+      }
+      if (orig !== null && offP !== null && offP > orig) {
+        setMessage("Offer price cannot exceed original price.");
+        return;
+      }
+      if (form.offerStartDate && form.offerEndDate && new Date(form.offerEndDate) <= new Date(form.offerStartDate)) {
+        setMessage("Offer end date must be after start date.");
+        return;
+      }
+    }
+
     setIsSaving(true);
     try {
       const normalizedPlans = (form.pricingPlans || [])
@@ -275,6 +329,14 @@ export default function AdminProductsPage() {
       description: prod.description || "",
       price: prod.price || "Starting from ₹9,999",
       offer: prod.offer || "",
+      offerEnabled: Boolean(prod.offerId || prod.offerPrice || prod.offerBadgeText || prod.offer),
+      offerId: prod.offerId || "",
+      originalPrice: prod.originalPrice ?? "",
+      offerPrice: prod.offerPrice ?? "",
+      discountPercentage: prod.discountPercentage ?? "",
+      offerStartDate: prod.offerStartDate ? new Date(prod.offerStartDate).toISOString().slice(0, 16) : "",
+      offerEndDate: prod.offerEndDate ? new Date(prod.offerEndDate).toISOString().slice(0, 16) : "",
+      offerBadgeText: prod.offerBadgeText || prod.offer || "",
       technologies: prod.technologies || [],
       features: prod.features || [],
       pricingPlans:
@@ -714,6 +776,286 @@ export default function AdminProductsPage() {
                     </div>
                   ))}
                 </div>
+              </div>
+
+              {/* Product Offer Settings */}
+              <div className="pt-4 border-t border-white/10 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <Tag size={13} className="text-[#F87000]" />
+                      <span>Product Offer Settings (Optional)</span>
+                    </label>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Attach an active promotional offer or set a product-specific discounted price.
+                    </p>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 cursor-pointer text-xs font-semibold text-white">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.offerEnabled)}
+                      onChange={(e) => setForm((prev) => ({ ...prev, offerEnabled: e.target.checked }))}
+                      className="rounded border-white/20 bg-black/40 text-[#F87000] focus:ring-0"
+                    />
+                    <span>Enable Offer</span>
+                  </label>
+                </div>
+
+                {form.offerEnabled && (
+                  <div className="p-4 rounded-xl border border-[#F87000]/30 bg-[#F87000]/[0.03] space-y-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="text-[11px] font-semibold text-slate-300 uppercase">
+                            Select Existing Active Offer
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => setShowQuickOffer((v) => !v)}
+                            className="text-[11px] font-semibold text-[#F87000] hover:underline cursor-pointer"
+                          >
+                            {showQuickOffer ? "Cancel New Offer" : "+ Create New Offer"}
+                          </button>
+                        </div>
+                        <select
+                          value={form.offerId || ""}
+                          onChange={(e) => {
+                            const selectedId = e.target.value;
+                            const matched = validSelectableOffers.find((o) => o.id === selectedId);
+                            setForm((prev) => {
+                              const baseOrig =
+                                Number(prev.originalPrice) ||
+                                Number(String(prev.price || "").replace(/[^0-9.]/g, "")) ||
+                                0;
+                              let nextOfferPrice = prev.offerPrice;
+                              let nextPct = prev.discountPercentage;
+                              let nextBadge = prev.offerBadgeText || prev.offer;
+                              if (matched && baseOrig > 0) {
+                                const val = Number(matched.discountValue || 0);
+                                if (matched.discountType === "PERCENTAGE") {
+                                  nextOfferPrice = Math.max(1, Math.round(baseOrig * (1 - val / 100)));
+                                  nextPct = val;
+                                  nextBadge = matched.bannerText || `${val}% OFF`;
+                                } else if (matched.discountType === "FIXED") {
+                                  nextOfferPrice = Math.max(1, Math.round(baseOrig - val));
+                                  nextPct = Math.round(((baseOrig - nextOfferPrice) / baseOrig) * 100);
+                                  nextBadge = matched.bannerText || `₹${val} OFF`;
+                                } else if (matched.discountType === "SPECIAL_PRICE") {
+                                  nextOfferPrice = Math.max(1, val);
+                                  nextPct = Math.round(((baseOrig - nextOfferPrice) / baseOrig) * 100);
+                                  nextBadge = matched.bannerText || matched.title;
+                                }
+                              }
+                              return {
+                                ...prev,
+                                offerId: selectedId,
+                                originalPrice: prev.originalPrice || (baseOrig > 0 ? baseOrig : ""),
+                                offerPrice: nextOfferPrice,
+                                discountPercentage: nextPct,
+                                offerBadgeText: nextBadge,
+                                offer: nextBadge,
+                                offerStartDate: matched?.startDate
+                                  ? new Date(matched.startDate).toISOString().slice(0, 16)
+                                  : prev.offerStartDate,
+                                offerEndDate: matched?.expiryDate
+                                  ? new Date(matched.expiryDate).toISOString().slice(0, 16)
+                                  : prev.offerEndDate,
+                              };
+                            });
+                          }}
+                          className="w-full rounded-xl border border-white/10 bg-[#090D16] px-3 py-2 text-xs text-white focus:border-[#F87000] focus:outline-none"
+                        >
+                          <option value="">-- Product-Specific Offer (No Linked Campaign) --</option>
+                          {validSelectableOffers.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.title} ({o.discountType === "PERCENTAGE" ? `${o.discountValue}% OFF` : `₹${o.discountValue} OFF`})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 uppercase mb-1.5">
+                          Offer Badge Text
+                        </label>
+                        <input
+                          type="text"
+                          value={form.offerBadgeText || ""}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              offerBadgeText: e.target.value,
+                              offer: e.target.value,
+                            }))
+                          }
+                          placeholder="e.g., 25% OFF • Launch Deal"
+                          className="w-full rounded-xl border border-white/10 bg-[#090D16] px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-[#F87000] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Inline Quick Create Offer */}
+                    {showQuickOffer && (
+                      <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 space-y-3">
+                        <span className="text-[11px] font-bold text-emerald-300 uppercase block">
+                          Quick-Create New Active Offer
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                          <input
+                            type="text"
+                            placeholder="Offer Title"
+                            value={quickOffer.title}
+                            onChange={(e) => setQuickOffer({ ...quickOffer, title: e.target.value })}
+                            className="rounded-lg border border-white/10 bg-[#090D16] px-2.5 py-1.5 text-xs text-white"
+                          />
+                          <select
+                            value={quickOffer.discountType}
+                            onChange={(e) => setQuickOffer({ ...quickOffer, discountType: e.target.value })}
+                            className="rounded-lg border border-white/10 bg-[#090D16] px-2.5 py-1.5 text-xs text-white"
+                          >
+                            <option value="PERCENTAGE">Percentage (%)</option>
+                            <option value="FIXED">Fixed (₹)</option>
+                            <option value="SPECIAL_PRICE">Special Price (₹)</option>
+                          </select>
+                          <input
+                            type="number"
+                            min="0"
+                            placeholder="Value"
+                            value={quickOffer.discountValue}
+                            onChange={(e) => setQuickOffer({ ...quickOffer, discountValue: Number(e.target.value) })}
+                            className="rounded-lg border border-white/10 bg-[#090D16] px-2.5 py-1.5 text-xs text-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={quickOfferSaving || !quickOffer.title.trim()}
+                            onClick={async () => {
+                              setQuickOfferSaving(true);
+                              try {
+                                const created = await createAdminOffer({
+                                  title: quickOffer.title.trim(),
+                                  discountType: quickOffer.discountType,
+                                  discountValue: Number(quickOffer.discountValue),
+                                  isAutomatic: true,
+                                  isActive: true,
+                                  startDate: new Date().toISOString(),
+                                  expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+                                });
+                                const refreshed = await getAdminOffers();
+                                setAvailableOffers(refreshed);
+                                if (created.offerId) {
+                                  setForm((prev) => ({ ...prev, offerId: created.offerId }));
+                                }
+                                setShowQuickOffer(false);
+                                setMessage("Quick offer created and linked!");
+                              } catch (err) {
+                                setMessage(err.message || "Failed to create offer.");
+                              } finally {
+                                setQuickOfferSaving(false);
+                              }
+                            }}
+                            className="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 disabled:opacity-50 cursor-pointer"
+                          >
+                            {quickOfferSaving ? "Creating..." : "Create & Link"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 uppercase mb-1">
+                          Original Price (₹)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={form.originalPrice}
+                          onChange={(e) => {
+                            const orig = e.target.value;
+                            const oNum = Number(orig);
+                            const fNum = Number(form.offerPrice);
+                            const pct =
+                              oNum > 0 && form.offerPrice !== "" && fNum <= oNum
+                                ? Math.round(((oNum - fNum) / oNum) * 100)
+                                : form.discountPercentage;
+                            setForm((prev) => ({ ...prev, originalPrice: orig, discountPercentage: pct }));
+                          }}
+                          placeholder="e.g., 14999"
+                          className="w-full rounded-xl border border-white/10 bg-[#090D16] px-3 py-2 text-xs text-white focus:border-[#F87000] focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 uppercase mb-1">
+                          Offer Price (₹)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={form.offerPrice}
+                          onChange={(e) => {
+                            const offP = e.target.value;
+                            const oNum = Number(form.originalPrice);
+                            const fNum = Number(offP);
+                            const pct =
+                              oNum > 0 && offP !== "" && fNum <= oNum
+                                ? Math.round(((oNum - fNum) / oNum) * 100)
+                                : "";
+                            setForm((prev) => ({
+                              ...prev,
+                              offerPrice: offP,
+                              discountPercentage: pct,
+                              offerBadgeText: prev.offerBadgeText || (pct ? `${pct}% OFF` : ""),
+                              offer: prev.offer || (pct ? `${pct}% OFF` : ""),
+                            }));
+                          }}
+                          placeholder="e.g., 9999"
+                          className="w-full rounded-xl border border-white/10 bg-[#090D16] px-3 py-2 text-xs text-white focus:border-[#F87000] focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 uppercase mb-1">
+                          Discount % (Auto-Calculated)
+                        </label>
+                        <input
+                          type="number"
+                          readOnly
+                          value={form.discountPercentage}
+                          placeholder="Auto"
+                          className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs font-bold text-emerald-400 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 uppercase mb-1">
+                          Offer Start Date
+                        </label>
+                        <input
+                          type="datetime-local"
+                          value={form.offerStartDate}
+                          onChange={(e) => setForm((prev) => ({ ...prev, offerStartDate: e.target.value }))}
+                          className="w-full rounded-xl border border-white/10 bg-[#090D16] px-3 py-2 text-xs text-white focus:border-[#F87000] focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 uppercase mb-1">
+                          Offer End Date
+                        </label>
+                        <input
+                          type="datetime-local"
+                          value={form.offerEndDate}
+                          onChange={(e) => setForm((prev) => ({ ...prev, offerEndDate: e.target.value }))}
+                          className="w-full rounded-xl border border-white/10 bg-[#090D16] px-3 py-2 text-xs text-white focus:border-[#F87000] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Predictable Pricing Packages (Zero Hidden Fees) */}

@@ -274,21 +274,85 @@ export default function ProductDetailClient({ product, allProducts = [] }) {
                 {product.description || product.summary}
               </p>
 
-              {/* Starting Price Box */}
-              <div className="inline-flex items-baseline gap-3 p-4 rounded-2xl bg-white/[0.03] [html.light_&]:bg-slate-100 border border-white/10 [html.light_&]:border-slate-200 backdrop-blur-md">
+              {/* Starting Price & Active Offer Box */}
+              <div className="inline-flex flex-col gap-3 p-4 rounded-2xl bg-white/[0.03] [html.light_&]:bg-slate-100 border border-white/10 [html.light_&]:border-slate-200 backdrop-blur-md max-w-xl">
                 <div>
                   <span className="text-xs uppercase font-mono tracking-wider text-slate-400 block">
                     Transparent License Pricing
                   </span>
-                  <div className="flex items-baseline gap-2 mt-0.5">
-                    <span className="text-2xl sm:text-3xl font-extrabold text-white [html.light_&]:text-[#0A2540]">
-                      {product.price || "Starting from ₹9,999"}
-                    </span>
-                    <span className="text-xs text-emerald-400 font-semibold bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
-                      Zero Recurring Commissions
-                    </span>
-                  </div>
+                  {product.appliedOffer && product.appliedOffer.originalPrice > 0 && product.appliedOffer.discountedPrice < product.appliedOffer.originalPrice ? (
+                    <div className="flex flex-wrap items-baseline gap-2.5 mt-1">
+                      <span className="text-2xl sm:text-3xl font-extrabold text-[#F87000]">
+                        ₹{Number(product.appliedOffer.discountedPrice).toLocaleString("en-IN")}
+                      </span>
+                      <span className="text-lg line-through text-slate-500 font-semibold">
+                        ₹{Number(product.appliedOffer.originalPrice).toLocaleString("en-IN")}
+                      </span>
+                      {product.appliedOffer.discountPercentage > 0 && (
+                        <span className="text-xs font-extrabold text-emerald-400 bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
+                          Save {product.appliedOffer.discountPercentage}%
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex items-baseline gap-2 mt-0.5">
+                      <span className="text-2xl sm:text-3xl font-extrabold text-white [html.light_&]:text-[#0A2540]">
+                        {product.price || "Starting from ₹9,999"}
+                      </span>
+                      <span className="text-xs text-emerald-400 font-semibold bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
+                        Zero Recurring Commissions
+                      </span>
+                    </div>
+                  )}
                 </div>
+
+                {product.appliedOffer && (
+                  <div className="pt-2.5 border-t border-white/10 [html.light_&]:border-slate-200 space-y-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-amber-300 [html.light_&]:text-amber-700 flex items-center gap-1.5">
+                        <Tag size={13} />
+                        <span>{product.appliedOffer.title}</span>
+                      </span>
+                      {product.appliedOffer.expiryDate && (
+                        <span className="text-[11px] text-slate-400">
+                          Valid until{" "}
+                          {new Date(product.appliedOffer.expiryDate).toLocaleDateString("en-IN", {
+                            day: "2-digit",
+                            month: "short",
+                            year: "numeric",
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    {product.appliedOffer.description && (
+                      <p className="text-slate-300 [html.light_&]:text-slate-600">
+                        {product.appliedOffer.description}
+                      </p>
+                    )}
+                    {product.appliedOffer.couponCode && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <span className="px-2.5 py-1 rounded-lg bg-black/40 border border-dashed border-[#F87000]/50 font-mono font-bold text-white">
+                          Code: {product.appliedOffer.couponCode}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => navigator.clipboard.writeText(product.appliedOffer.couponCode)}
+                          className="px-2.5 py-1 rounded-lg bg-[#F87000]/15 hover:bg-[#F87000]/25 text-[#F87000] font-bold transition cursor-pointer"
+                        >
+                          Copy Coupon
+                        </button>
+                        <Link
+                          href={`/checkout?product=${product.slug}&coupon=${encodeURIComponent(
+                            product.appliedOffer.couponCode
+                          )}`}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 font-bold transition"
+                        >
+                          Apply at Checkout →
+                        </Link>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* CTAs */}

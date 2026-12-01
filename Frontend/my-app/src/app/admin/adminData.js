@@ -683,6 +683,23 @@ export const toggleAdminOfferStatus = async (id, isActive) => {
   });
 };
 
+export const duplicateAdminOffer = async (id) => {
+  return await request(`/api/admin/offers/${id}/duplicate`, {
+    method: "POST",
+    auth: true,
+  });
+};
+
+export const getAdminOfferAuditLogs = async () => {
+  try {
+    const result = await request("/api/admin/offers/audit-logs", { auth: true });
+    return result.logs || [];
+  } catch (err) {
+    console.warn("Backend offer audit logs warning:", err.message);
+    return [];
+  }
+};
+
 // ==========================================
 // RECEIPT MANAGEMENT
 // ==========================================

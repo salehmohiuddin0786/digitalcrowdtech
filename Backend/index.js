@@ -363,6 +363,13 @@ const Product = sequelize.define(
     description: { type: DataTypes.TEXT("long"), allowNull: false },
     price: { type: DataTypes.STRING, defaultValue: "Starting from ₹9,999" },
     offer: { type: DataTypes.STRING },
+    offerId: { type: DataTypes.STRING },
+    originalPrice: { type: DataTypes.DECIMAL(10, 2) },
+    offerPrice: { type: DataTypes.DECIMAL(10, 2) },
+    discountPercentage: { type: DataTypes.DECIMAL(5, 2) },
+    offerStartDate: { type: DataTypes.DATE },
+    offerEndDate: { type: DataTypes.DATE },
+    offerBadgeText: { type: DataTypes.STRING },
     technologies: { type: DataTypes.TEXT },
     features: { type: DataTypes.TEXT },
     screenshots: { type: DataTypes.TEXT },
@@ -438,7 +445,7 @@ const Offer = sequelize.define(
     title: { type: DataTypes.STRING, allowNull: false },
     description: { type: DataTypes.TEXT },
     discountType: {
-      type: DataTypes.ENUM("PERCENTAGE", "FIXED", "FREE_SERVICE"),
+      type: DataTypes.STRING(40),
       allowNull: false,
       defaultValue: "PERCENTAGE",
     },
@@ -458,8 +465,25 @@ const Offer = sequelize.define(
     expiryDate: { type: DataTypes.DATE, allowNull: false },
     isActive: { type: DataTypes.BOOLEAN, defaultValue: true },
     bannerText: { type: DataTypes.STRING },
+    bannerImage: { type: DataTypes.STRING },
+    applicableCategories: { type: DataTypes.TEXT },
+    priority: { type: DataTypes.INTEGER, defaultValue: 0 },
+    viewCount: { type: DataTypes.INTEGER, defaultValue: 0 },
   },
   { tableName: "offers" }
+);
+
+const OfferAuditLog = sequelize.define(
+  "OfferAuditLog",
+  {
+    id: { type: DataTypes.STRING, primaryKey: true },
+    offerId: { type: DataTypes.STRING, allowNull: false },
+    offerTitle: { type: DataTypes.STRING },
+    action: { type: DataTypes.STRING(40), allowNull: false },
+    details: { type: DataTypes.TEXT },
+    adminEmail: { type: DataTypes.STRING },
+  },
+  { tableName: "offer_audit_logs" }
 );
 
 const Coupon = sequelize.define(
@@ -1404,6 +1428,162 @@ app.delete("/api/admin/projects/:id", requireAdmin, async (req, res) => {
 // PRODUCTS CRUD & DETAIL ENDPOINTS
 // ==========================================
 
+async function attachActiveOffersToProducts(plainProducts = []) {
+  if (!Array.isArray(plainProducts) || plainProducts.length === 0) return plainProducts;
+  try {
+    const now = new Date();
+    const activeOffers = await Offer.findAll({
+      where: {
+        isActive: true,
+        startDate: { [Op.lte]: now },
+        expiryDate: { [Op.gte]: now },
+      },
+      include: [
+        { model: Coupon, as: "coupons", where: { isActive: true }, required: false },
+        { model: OfferServiceMapping, as: "serviceMappings", required: false },
+      ],
+      order: [
+        ["priority", "DESC"],
+        ["createdAt", "DESC"],
+      ],
+    });
+
+    return plainProducts.map((prod) => {
+      const baseNum =
+        Number(prod.originalPrice) ||
+        Number(String(prod.price || "").replace(/[^0-9.]/g, "")) ||
+        0;
+
+      // 1. Check linked Offer record (either prod.offerId, OfferServiceMapping, or applicableCategories)
+      let matchedOffer = null;
+      if (prod.offerId) {
+        matchedOffer = activeOffers.find((o) => o.id === prod.offerId) || null;
+      }
+      if (!matchedOffer) {
+        matchedOffer = activeOffers.find((o) => {
+          const mappings = o.serviceMappings || [];
+          const byProduct = mappings.some(
+            (m) =>
+              m.productId === prod.id ||
+              m.productId === prod.slug ||
+              (prod.slug && m.productId.toLowerCase() === prod.slug.toLowerCase())
+          );
+          if (byProduct) return true;
+          let cats = [];
+          try {
+            cats = typeof o.applicableCategories === "string"
+              ? JSON.parse(o.applicableCategories || "[]")
+              : (o.applicableCategories || []);
+          } catch {}
+          if (cats.length > 0 && prod.category) {
+            return cats.some(
+              (c) => String(c).toLowerCase() === String(prod.category).toLowerCase()
+            );
+          }
+          return false;
+        }) || null;
+      }
+
+      // 2. Check product-level direct offer pricing window (if set)
+      const hasDirectWindow =
+        prod.offerPrice !== null &&
+        prod.offerPrice !== undefined &&
+        Number(prod.offerPrice) > 0 &&
+        (!prod.offerStartDate || new Date(prod.offerStartDate) <= now) &&
+        (!prod.offerEndDate || new Date(prod.offerEndDate) >= now);
+
+      if (matchedOffer) {
+        const val = Number(matchedOffer.discountValue || 0);
+        let discounted = baseNum;
+        let pct = Number(prod.discountPercentage || 0);
+        if (baseNum > 0) {
+          if (hasDirectWindow && prod.offerId === matchedOffer.id) {
+            discounted = Number(prod.offerPrice);
+            pct = Math.round(((baseNum - discounted) / baseNum) * 100);
+          } else if (matchedOffer.discountType === "PERCENTAGE") {
+            const rawDisc = (baseNum * Math.min(100, val)) / 100;
+            const capped = matchedOffer.maxDiscountAmount
+              ? Math.min(rawDisc, Number(matchedOffer.maxDiscountAmount))
+              : rawDisc;
+            discounted = Math.max(1, Math.round(baseNum - capped));
+            pct = Math.round(((baseNum - discounted) / baseNum) * 100);
+          } else if (matchedOffer.discountType === "FIXED") {
+            discounted = Math.max(1, Math.round(baseNum - Math.min(baseNum, val)));
+            pct = Math.round(((baseNum - discounted) / baseNum) * 100);
+          } else if (matchedOffer.discountType === "SPECIAL_PRICE") {
+            discounted = Math.max(1, Math.min(baseNum, val));
+            pct = Math.round(((baseNum - discounted) / baseNum) * 100);
+          } else if (matchedOffer.discountType === "FREE_SERVICE") {
+            discounted = 0;
+            pct = 100;
+          }
+        }
+        const badgeText =
+          prod.offerBadgeText ||
+          matchedOffer.bannerText ||
+          (matchedOffer.discountType === "PERCENTAGE"
+            ? `${val}% OFF`
+            : matchedOffer.discountType === "FIXED"
+            ? `₹${val.toLocaleString("en-IN")} OFF`
+            : matchedOffer.title);
+
+        return {
+          ...prod,
+          offer: badgeText,
+          appliedOffer: {
+            id: matchedOffer.id,
+            title: matchedOffer.title,
+            description: matchedOffer.description,
+            discountType: matchedOffer.discountType,
+            discountValue: val,
+            badgeText,
+            couponCode: matchedOffer.coupons?.[0]?.code || null,
+            originalPrice: baseNum,
+            discountedPrice: discounted,
+            discountPercentage: Math.max(0, pct),
+            startDate: matchedOffer.startDate,
+            expiryDate: matchedOffer.expiryDate,
+          },
+        };
+      }
+
+      if (hasDirectWindow && baseNum > Number(prod.offerPrice)) {
+        const discounted = Number(prod.offerPrice);
+        const pct = Math.round(((baseNum - discounted) / baseNum) * 100);
+        const badgeText = prod.offerBadgeText || prod.offer || `${pct}% OFF`;
+        return {
+          ...prod,
+          offer: badgeText,
+          appliedOffer: {
+            id: null,
+            title: badgeText,
+            description: "",
+            discountType: "SPECIAL_PRICE",
+            discountValue: discounted,
+            badgeText,
+            couponCode: null,
+            originalPrice: baseNum,
+            discountedPrice: discounted,
+            discountPercentage: pct,
+            startDate: prod.offerStartDate,
+            expiryDate: prod.offerEndDate,
+          },
+        };
+      }
+
+      // If product had an expired/inactive offerId, do not leak stale offer badge
+      return {
+        ...prod,
+        offer: prod.offerId ? null : prod.offer,
+        appliedOffer: null,
+      };
+    });
+  } catch (err) {
+    console.warn("attachActiveOffersToProducts warning:", err.message);
+    return plainProducts;
+  }
+}
+
 // Public Products
 app.get("/api/products", async (req, res) => {
   try {
@@ -1411,7 +1591,8 @@ app.get("/api/products", async (req, res) => {
       where: { status: "Published" },
       order: [["createdAt", "ASC"]],
     });
-    return res.json({ ok: true, items: toPlainItems(products) });
+    const enriched = await attachActiveOffersToProducts(toPlainItems(products));
+    return res.json({ ok: true, items: enriched });
   } catch {
     return res.json({ ok: true, items: defaultProducts });
   }
@@ -1505,7 +1686,8 @@ app.get("/api/products/:slugOrId", async (req, res) => {
     }
 
     const plain = product.get({ plain: true });
-    return res.json({ ok: true, product: plain, item: plain });
+    const [enriched] = await attachActiveOffersToProducts([plain]);
+    return res.json({ ok: true, product: enriched, item: enriched });
   } catch (err) {
     const rawParam = decodeURIComponent(req.params.slugOrId || "").trim().toLowerCase();
     const resolvedSlug = BACKEND_SLUG_ALIASES[rawParam] || rawParam;
@@ -2052,9 +2234,18 @@ async function calculateAndValidateOffer({
     };
   }
 
-  // Service / Product Restriction Check
+  // Service / Product & Category Restriction Check
   const mappings = targetOffer.serviceMappings || [];
-  if (mappings.length > 0 && productId) {
+  let allowedCats = [];
+  try {
+    allowedCats = typeof targetOffer.applicableCategories === "string"
+      ? JSON.parse(targetOffer.applicableCategories || "[]")
+      : Array.isArray(targetOffer.applicableCategories)
+      ? targetOffer.applicableCategories
+      : [];
+  } catch {}
+
+  if ((mappings.length > 0 || allowedCats.length > 0) && productId) {
     const resolvedProductId = BACKEND_SLUG_ALIASES[productId] || productId;
     const isServiceAllowed = mappings.some(
       (m) =>
@@ -2063,8 +2254,26 @@ async function calculateAndValidateOffer({
         m.productId.toLowerCase() === productId.toLowerCase()
     );
 
-    if (!isServiceAllowed) {
-      const allowedNames = mappings.map((m) => m.productTitle || m.productId).join(", ");
+    let isCategoryAllowed = false;
+    if (allowedCats.length > 0) {
+      const matchedProduct = await Product.findOne({
+        where: { [Op.or]: [{ id: productId }, { slug: productId }, { slug: resolvedProductId }] },
+      }).catch(() => null);
+      const fallbackProd = matchedProduct || defaultProducts.find(
+        (p) => p.id === productId || p.slug === productId || p.slug === resolvedProductId
+      );
+      if (fallbackProd?.category) {
+        isCategoryAllowed = allowedCats.some(
+          (cat) => String(cat).toLowerCase() === String(fallbackProd.category).toLowerCase()
+        );
+      }
+    }
+
+    if (!isServiceAllowed && !isCategoryAllowed) {
+      const allowedNames = [
+        ...mappings.map((m) => m.productTitle || m.productId),
+        ...allowedCats,
+      ].join(", ");
       return {
         valid: false,
         message: `This offer is restricted to: ${allowedNames}. It is not applicable to the selected product.`,
@@ -2155,19 +2364,26 @@ async function calculateAndValidateOffer({
   // Calculation Engine
   let discountAmount = 0;
   if (targetOffer.discountType === "PERCENTAGE") {
-    const rawDiscount = (numAmount * Number(targetOffer.discountValue)) / 100;
+    const pct = Math.min(100, Math.max(0, Number(targetOffer.discountValue) || 0));
+    const rawDiscount = (numAmount * pct) / 100;
     if (targetOffer.maxDiscountAmount && Number(targetOffer.maxDiscountAmount) > 0) {
       discountAmount = Math.min(rawDiscount, Number(targetOffer.maxDiscountAmount));
     } else {
       discountAmount = rawDiscount;
     }
   } else if (targetOffer.discountType === "FIXED") {
-    discountAmount = Math.min(numAmount, Number(targetOffer.discountValue));
+    discountAmount = Math.min(numAmount, Math.max(0, Number(targetOffer.discountValue) || 0));
+  } else if (targetOffer.discountType === "SPECIAL_PRICE") {
+    const specialPrice = Math.max(1, Number(targetOffer.discountValue) || 0);
+    discountAmount = specialPrice < numAmount ? numAmount - specialPrice : 0;
+  } else if (targetOffer.discountType === "BOGO" || targetOffer.discountType === "CUSTOM") {
+    const val = Math.max(0, Number(targetOffer.discountValue) || 0);
+    discountAmount = val > 0 && val <= 100 ? (numAmount * val) / 100 : Math.min(numAmount, val);
   } else if (targetOffer.discountType === "FREE_SERVICE") {
     discountAmount = numAmount;
   }
 
-  discountAmount = Math.round(discountAmount * 100) / 100;
+  discountAmount = Math.max(0, Math.min(numAmount, Math.round(discountAmount * 100) / 100));
   const finalAmount = Math.max(1, Math.round((numAmount - discountAmount) * 100) / 100);
 
   return {
@@ -2229,7 +2445,7 @@ app.post("/api/offers/validate", async (req, res) => {
   }
 });
 
-// 2. Public: Get Active Promotions for Checkout
+// 2. Public: Get Active Promotions for Website & Checkout
 app.get("/api/offers/active", async (req, res) => {
   try {
     const now = new Date();
@@ -2243,25 +2459,41 @@ app.get("/api/offers/active", async (req, res) => {
         { model: Coupon, as: "coupons", where: { isActive: true }, required: false },
         { model: OfferServiceMapping, as: "serviceMappings", required: false },
       ],
-      order: [["createdAt", "DESC"]],
+      order: [
+        ["priority", "DESC"],
+        ["createdAt", "DESC"],
+      ],
     });
 
-    const formatted = offers.map((off) => ({
-      id: off.id,
-      title: off.title,
-      description: off.description,
-      discountType: off.discountType,
-      discountValue: Number(off.discountValue),
-      maxDiscountAmount: off.maxDiscountAmount ? Number(off.maxDiscountAmount) : null,
-      minOrderValue: Number(off.minOrderValue),
-      isAutomatic: Boolean(off.isAutomatic),
-      firstOrderOnly: Boolean(off.firstOrderOnly),
-      customerEligibility: off.customerEligibility,
-      bannerText: off.bannerText,
-      expiryDate: off.expiryDate,
-      couponCode: off.coupons?.[0]?.code || null,
-      restrictedProducts: (off.serviceMappings || []).map((m) => m.productId),
-    }));
+    const formatted = offers.map((off) => {
+      let categories = [];
+      try {
+        categories = typeof off.applicableCategories === "string"
+          ? JSON.parse(off.applicableCategories || "[]")
+          : (off.applicableCategories || []);
+      } catch {}
+      return {
+        id: off.id,
+        title: off.title,
+        description: off.description,
+        discountType: off.discountType,
+        discountValue: Number(off.discountValue),
+        maxDiscountAmount: off.maxDiscountAmount ? Number(off.maxDiscountAmount) : null,
+        minOrderValue: Number(off.minOrderValue),
+        isAutomatic: Boolean(off.isAutomatic),
+        firstOrderOnly: Boolean(off.firstOrderOnly),
+        customerEligibility: off.customerEligibility,
+        bannerText: off.bannerText,
+        bannerImage: off.bannerImage,
+        priority: Number(off.priority || 0),
+        viewCount: Number(off.viewCount || 0),
+        startDate: off.startDate,
+        expiryDate: off.expiryDate,
+        couponCode: off.coupons?.[0]?.code || null,
+        restrictedProducts: (off.serviceMappings || []).map((m) => m.productId),
+        applicableCategories: categories,
+      };
+    });
 
     return res.json({ ok: true, offers: formatted });
   } catch (err) {
@@ -2269,9 +2501,35 @@ app.get("/api/offers/active", async (req, res) => {
   }
 });
 
+// 2b. Public: Track Offer View Count
+app.post("/api/offers/:id/view", async (req, res) => {
+  try {
+    await Offer.increment("viewCount", { by: 1, where: { id: req.params.id } });
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ ok: false, message: err.message });
+  }
+});
+
+async function logOfferAudit(offerId, offerTitle, action, details, adminEmail = "admin") {
+  try {
+    await OfferAuditLog.create({
+      id: createId("audit"),
+      offerId,
+      offerTitle,
+      action,
+      details: typeof details === "string" ? details : JSON.stringify(details || {}),
+      adminEmail,
+    });
+  } catch (err) {
+    console.warn("Offer audit log warning:", err.message);
+  }
+}
+
 // 3. Admin: List All Offers
 app.get("/api/admin/offers", requireAdmin, async (req, res) => {
   try {
+    const now = new Date();
     const offers = await Offer.findAll({
       include: [
         { model: Coupon, as: "coupons" },
@@ -2282,7 +2540,10 @@ app.get("/api/admin/offers", requireAdmin, async (req, res) => {
           attributes: ["id", "status", "discountAmount", "finalAmount", "createdAt"],
         },
       ],
-      order: [["createdAt", "DESC"]],
+      order: [
+        ["priority", "DESC"],
+        ["createdAt", "DESC"],
+      ],
     });
 
     const enriched = offers.map((off) => {
@@ -2296,6 +2557,18 @@ app.get("/api/admin/offers", requireAdmin, async (req, res) => {
         (sum, r) => sum + Number(r.finalAmount || 0),
         0
       );
+
+      let categories = [];
+      try {
+        categories = typeof off.applicableCategories === "string"
+          ? JSON.parse(off.applicableCategories || "[]")
+          : (off.applicableCategories || []);
+      } catch {}
+
+      let computedStatus = "ACTIVE";
+      if (!off.isActive) computedStatus = "INACTIVE";
+      else if (new Date(off.expiryDate) < now) computedStatus = "EXPIRED";
+      else if (new Date(off.startDate) > now) computedStatus = "SCHEDULED";
 
       return {
         id: off.id,
@@ -2314,7 +2587,12 @@ app.get("/api/admin/offers", requireAdmin, async (req, res) => {
         startDate: off.startDate,
         expiryDate: off.expiryDate,
         isActive: Boolean(off.isActive),
+        computedStatus,
         bannerText: off.bannerText,
+        bannerImage: off.bannerImage,
+        applicableCategories: categories,
+        priority: Number(off.priority || 0),
+        viewCount: Number(off.viewCount || 0),
         createdAt: off.createdAt,
         updatedAt: off.updatedAt,
         coupon: off.coupons?.[0]
@@ -2364,12 +2642,32 @@ app.post("/api/admin/offers", requireAdmin, async (req, res) => {
       expiryDate,
       isActive = true,
       bannerText = "",
+      bannerImage = "",
+      applicableCategories = [],
+      priority = 0,
       restrictedProductIds = [],
     } = req.body;
 
     if (!title || !title.trim()) {
       await t.rollback();
       return res.status(400).json({ ok: false, message: "Offer title is required." });
+    }
+
+    if (Number(discountValue) < 0) {
+      await t.rollback();
+      return res.status(400).json({ ok: false, message: "Discount value cannot be negative." });
+    }
+
+    if (discountType === "PERCENTAGE" && Number(discountValue) > 100) {
+      await t.rollback();
+      return res.status(400).json({ ok: false, message: "Percentage discount cannot exceed 100%." });
+    }
+
+    const parsedStart = startDate ? new Date(startDate) : new Date();
+    const parsedExpiry = expiryDate ? new Date(expiryDate) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    if (parsedExpiry <= parsedStart) {
+      await t.rollback();
+      return res.status(400).json({ ok: false, message: "End date must be after start date." });
     }
 
     if (!isAutomatic && (!couponCode || !couponCode.trim())) {
@@ -2403,10 +2701,13 @@ app.post("/api/admin/offers", requireAdmin, async (req, res) => {
         totalUsageLimit: totalUsageLimit ? Number(totalUsageLimit) : null,
         perCustomerLimit: Number(perCustomerLimit) || 1,
         usedCount: 0,
-        startDate: startDate ? new Date(startDate) : new Date(),
-        expiryDate: expiryDate ? new Date(expiryDate) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        startDate: parsedStart,
+        expiryDate: parsedExpiry,
         isActive: Boolean(isActive),
         bannerText: bannerText ? bannerText.trim() : null,
+        bannerImage: bannerImage ? bannerImage.trim() : null,
+        applicableCategories: JSON.stringify(Array.isArray(applicableCategories) ? applicableCategories : []),
+        priority: Number(priority) || 0,
       },
       { transaction: t }
     );
@@ -2445,6 +2746,13 @@ app.post("/api/admin/offers", requireAdmin, async (req, res) => {
     }
 
     await t.commit();
+    await logOfferAudit(
+      offer.id,
+      offer.title,
+      "CREATE",
+      { discountType, discountValue, couponCode: cleanCode, restrictedProductIds, applicableCategories },
+      req.admin?.email
+    );
     return res.json({ ok: true, message: "Offer created successfully.", offerId: offer.id });
   } catch (err) {
     await t.rollback();
@@ -2480,8 +2788,16 @@ app.put("/api/admin/offers/:id", requireAdmin, async (req, res) => {
       expiryDate,
       isActive,
       bannerText,
+      bannerImage,
+      applicableCategories,
+      priority,
       restrictedProductIds,
     } = req.body;
+
+    if (discountValue !== undefined && Number(discountValue) < 0) {
+      await t.rollback();
+      return res.status(400).json({ ok: false, message: "Discount value cannot be negative." });
+    }
 
     await offer.update(
       {
@@ -2500,6 +2816,11 @@ app.put("/api/admin/offers/:id", requireAdmin, async (req, res) => {
         ...(expiryDate !== undefined ? { expiryDate: new Date(expiryDate) } : {}),
         ...(isActive !== undefined ? { isActive: Boolean(isActive) } : {}),
         ...(bannerText !== undefined ? { bannerText: bannerText ? bannerText.trim() : null } : {}),
+        ...(bannerImage !== undefined ? { bannerImage: bannerImage ? bannerImage.trim() : null } : {}),
+        ...(applicableCategories !== undefined
+          ? { applicableCategories: JSON.stringify(Array.isArray(applicableCategories) ? applicableCategories : []) }
+          : {}),
+        ...(priority !== undefined ? { priority: Number(priority) || 0 } : {}),
       },
       { transaction: t }
     );
@@ -2566,6 +2887,13 @@ app.put("/api/admin/offers/:id", requireAdmin, async (req, res) => {
     }
 
     await t.commit();
+    await logOfferAudit(
+      offer.id,
+      offer.title,
+      "UPDATE",
+      { discountType, discountValue, isActive, restrictedProductIds, applicableCategories },
+      req.admin?.email
+    );
     return res.json({ ok: true, message: "Offer updated successfully." });
   } catch (err) {
     await t.rollback();
@@ -2582,10 +2910,13 @@ app.delete("/api/admin/offers/:id", requireAdmin, async (req, res) => {
       return res.status(404).json({ ok: false, message: "Offer not found." });
     }
 
+    const offerTitle = offer.title;
+    await Product.update({ offerId: null }, { where: { offerId: id } }).catch(() => {});
     await Coupon.destroy({ where: { offerId: id } });
     await OfferServiceMapping.destroy({ where: { offerId: id } });
     await offer.destroy();
 
+    await logOfferAudit(id, offerTitle, "DELETE", "Deleted offer and cleared product links", req.admin?.email);
     return res.json({ ok: true, message: "Offer deleted successfully." });
   } catch (err) {
     return res.status(500).json({ ok: false, message: err.message });
@@ -2605,6 +2936,7 @@ app.patch("/api/admin/offers/:id/status", requireAdmin, async (req, res) => {
     const nextStatus = isActive !== undefined ? Boolean(isActive) : !offer.isActive;
     await offer.update({ isActive: nextStatus });
     await Coupon.update({ isActive: nextStatus }, { where: { offerId: id } });
+    await logOfferAudit(id, offer.title, "STATUS_CHANGE", { isActive: nextStatus }, req.admin?.email);
 
     return res.json({
       ok: true,
@@ -2616,18 +2948,115 @@ app.patch("/api/admin/offers/:id/status", requireAdmin, async (req, res) => {
   }
 });
 
+// 7b. Admin: Duplicate Existing Offer
+app.post("/api/admin/offers/:id/duplicate", requireAdmin, async (req, res) => {
+  const t = await sequelize.transaction();
+  try {
+    const source = await Offer.findByPk(req.params.id, {
+      include: [
+        { model: Coupon, as: "coupons" },
+        { model: OfferServiceMapping, as: "serviceMappings" },
+      ],
+      transaction: t,
+    });
+    if (!source) {
+      await t.rollback();
+      return res.status(404).json({ ok: false, message: "Offer not found." });
+    }
+
+    const newOfferId = createId("offer");
+    const cloned = await Offer.create(
+      {
+        id: newOfferId,
+        title: `${source.title} (Copy)`,
+        description: source.description,
+        discountType: source.discountType,
+        discountValue: source.discountValue,
+        maxDiscountAmount: source.maxDiscountAmount,
+        minOrderValue: source.minOrderValue,
+        isAutomatic: source.isAutomatic,
+        customerEligibility: source.customerEligibility,
+        firstOrderOnly: source.firstOrderOnly,
+        totalUsageLimit: source.totalUsageLimit,
+        perCustomerLimit: source.perCustomerLimit,
+        usedCount: 0,
+        startDate: new Date(),
+        expiryDate: source.expiryDate > new Date() ? source.expiryDate : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        isActive: false,
+        bannerText: source.bannerText,
+        bannerImage: source.bannerImage,
+        applicableCategories: source.applicableCategories,
+        priority: source.priority,
+        viewCount: 0,
+      },
+      { transaction: t }
+    );
+
+    if (source.coupons?.[0]?.code) {
+      const suffix = Math.random().toString(36).toUpperCase().slice(2, 5);
+      await Coupon.create(
+        {
+          id: createId("coupon"),
+          offerId: newOfferId,
+          code: `${source.coupons[0].code}-${suffix}`.slice(0, 50),
+          totalUsageLimit: source.coupons[0].totalUsageLimit,
+          perCustomerLimit: source.coupons[0].perCustomerLimit,
+          usedCount: 0,
+          isActive: false,
+          expiryDate: cloned.expiryDate,
+        },
+        { transaction: t }
+      );
+    }
+
+    for (const m of source.serviceMappings || []) {
+      await OfferServiceMapping.create(
+        {
+          id: createId("map"),
+          offerId: newOfferId,
+          productId: m.productId,
+          productTitle: m.productTitle,
+        },
+        { transaction: t }
+      );
+    }
+
+    await t.commit();
+    await logOfferAudit(newOfferId, cloned.title, "DUPLICATE", `Duplicated from ${source.id}`, req.admin?.email);
+    return res.json({ ok: true, message: "Offer duplicated successfully (saved as Inactive).", offerId: newOfferId });
+  } catch (err) {
+    await t.rollback();
+    return res.status(500).json({ ok: false, message: err.message });
+  }
+});
+
+// 7c. Admin: Offer Audit Logs
+app.get("/api/admin/offers/audit-logs", requireAdmin, async (req, res) => {
+  try {
+    const logs = await OfferAuditLog.findAll({
+      order: [["createdAt", "DESC"]],
+      limit: 100,
+    });
+    return res.json({ ok: true, logs: toPlainItems(logs) });
+  } catch (err) {
+    return res.status(500).json({ ok: false, message: err.message });
+  }
+});
+
 // 8. Admin: Offers & Coupon Analytics
 app.get("/api/admin/offers/analytics", requireAdmin, async (req, res) => {
   try {
     const now = new Date();
 
     const [
-      totalActiveOffers,
+      allOffers,
       totalCouponsCreated,
       completedRedemptions,
       allCoupons,
+      allMappings,
+      directOfferProducts,
     ] = await Promise.all([
-      Offer.count({ where: { isActive: true } }),
+      Offer.findAll({ order: [["viewCount", "DESC"]] }),
       Coupon.count(),
       CouponRedemption.findAll({
         where: { status: "COMPLETED" },
@@ -2636,9 +3065,38 @@ app.get("/api/admin/offers/analytics", requireAdmin, async (req, res) => {
       Coupon.findAll({
         include: [{ model: Offer, as: "offer" }],
       }),
+      OfferServiceMapping.findAll({ attributes: ["productId", "offerId"] }),
+      Product.count({
+        where: {
+          [Op.or]: [
+            { offerId: { [Op.ne]: null } },
+            { offerPrice: { [Op.gt]: 0 } },
+          ],
+        },
+      }),
     ]);
 
+    const totalOffers = allOffers.length;
+    const activeOffers = allOffers.filter(
+      (o) => o.isActive && new Date(o.startDate) <= now && new Date(o.expiryDate) >= now
+    ).length;
+    const scheduledOffers = allOffers.filter(
+      (o) => o.isActive && new Date(o.startDate) > now
+    ).length;
+    const expiredOffers = allOffers.filter(
+      (o) => new Date(o.expiryDate) < now
+    ).length;
+
+    const mappedProductIds = new Set(allMappings.map((m) => m.productId));
+    const productsWithOffers = Math.max(mappedProductIds.size, directOfferProducts);
+
+    const totalViews = allOffers.reduce((s, o) => s + Number(o.viewCount || 0), 0);
+    const totalActiveOffers = activeOffers;
+
     const couponsRedeemed = completedRedemptions.length;
+    const conversionRate =
+      totalViews > 0 ? Math.round((couponsRedeemed / totalViews) * 10000) / 100 : 0;
+
     const totalDiscountGiven = completedRedemptions.reduce(
       (sum, r) => sum + Number(r.discountAmount || 0),
       0
@@ -2647,6 +3105,13 @@ app.get("/api/admin/offers/analytics", requireAdmin, async (req, res) => {
       (sum, r) => sum + Number(r.finalAmount || 0),
       0
     );
+
+    const mostViewedOffers = allOffers.slice(0, 5).map((o) => ({
+      id: o.id,
+      title: o.title,
+      viewCount: Number(o.viewCount || 0),
+      usedCount: Number(o.usedCount || 0),
+    }));
 
     // Ranked most-used coupons
     const couponUsageMap = {};
@@ -2678,9 +3143,17 @@ app.get("/api/admin/offers/analytics", requireAdmin, async (req, res) => {
     return res.json({
       ok: true,
       analytics: {
+        totalOffers,
+        activeOffers,
+        scheduledOffers,
+        expiredOffers,
+        productsWithOffers,
         totalActiveOffers,
         totalCouponsCreated,
         couponsRedeemed,
+        totalViews,
+        conversionRate,
+        mostViewedOffers,
         totalDiscountGiven: Math.round(totalDiscountGiven * 100) / 100,
         revenueGenerated: Math.round(revenueGenerated * 100) / 100,
         mostUsedCoupons: mostUsedCoupons.slice(0, 10),
@@ -3820,9 +4293,76 @@ app.get("/api/admin/products", requireAdmin, async (req, res) => {
   }
 });
 
+// Helper: Validate product offer fields before saving
+async function validateProductOfferPayload(body) {
+  const offerEnabled = Boolean(body.offerEnabled);
+  const offerId = sanitize(body.offerId) || null;
+
+  if (!offerEnabled && !offerId && !body.offerPrice) {
+    return {
+      offerId: null,
+      originalPrice: body.originalPrice ? Number(body.originalPrice) : null,
+      offerPrice: null,
+      discountPercentage: null,
+      offerStartDate: null,
+      offerEndDate: null,
+      offerBadgeText: null,
+      offer: sanitize(body.offer) || null,
+    };
+  }
+
+  const now = new Date();
+  if (offerId) {
+    const linked = await Offer.findByPk(offerId);
+    if (!linked) {
+      throw new Error("Selected offer does not exist.");
+    }
+    if (!linked.isActive) {
+      throw new Error("Cannot apply an inactive offer to a product.");
+    }
+    if (new Date(linked.expiryDate) < now) {
+      throw new Error("Cannot apply an expired offer to a product.");
+    }
+  }
+
+  const orig = body.originalPrice !== undefined && body.originalPrice !== "" ? Number(body.originalPrice) : null;
+  const offP = body.offerPrice !== undefined && body.offerPrice !== "" ? Number(body.offerPrice) : null;
+
+  if (orig !== null && orig < 0) throw new Error("Original price cannot be negative.");
+  if (offP !== null && offP < 0) throw new Error("Offer price cannot be negative.");
+  if (orig !== null && offP !== null && offP > orig) {
+    throw new Error("Offer price cannot exceed original price.");
+  }
+
+  let pct = body.discountPercentage !== undefined && body.discountPercentage !== "" ? Number(body.discountPercentage) : null;
+  if (orig !== null && orig > 0 && offP !== null) {
+    pct = Math.round(((orig - offP) / orig) * 10000) / 100;
+  }
+
+  const sDate = body.offerStartDate ? new Date(body.offerStartDate) : null;
+  const eDate = body.offerEndDate ? new Date(body.offerEndDate) : null;
+  if (sDate && eDate && eDate <= sDate) {
+    throw new Error("Offer end date must be after start date.");
+  }
+
+  const badge = sanitize(body.offerBadgeText) || sanitize(body.offer) || (pct ? `${Math.round(pct)}% OFF` : null);
+
+  return {
+    offerId,
+    originalPrice: orig,
+    offerPrice: offP,
+    discountPercentage: pct,
+    offerStartDate: sDate,
+    offerEndDate: eDate,
+    offerBadgeText: badge,
+    offer: badge,
+  };
+}
+
 // Admin: Create Product
 app.post("/api/admin/products", requireAdmin, async (req, res) => {
   try {
+    const offerFields = await validateProductOfferPayload(req.body);
     const payload = {
       title: sanitize(req.body.title),
       slug: sanitize(req.body.slug) || sanitize(req.body.title).toLowerCase().replace(/[^a-z0-9]+/g, "-"),
@@ -3831,7 +4371,7 @@ app.post("/api/admin/products", requireAdmin, async (req, res) => {
       summary: sanitize(req.body.summary),
       description: sanitize(req.body.description),
       price: sanitize(req.body.price) || "Starting from ₹9,999",
-      offer: sanitize(req.body.offer),
+      ...offerFields,
       technologies: typeof req.body.technologies === "string" ? req.body.technologies : JSON.stringify(req.body.technologies || []),
       features: typeof req.body.features === "string" ? req.body.features : JSON.stringify(req.body.features || []),
       screenshots: typeof req.body.screenshots === "string" ? req.body.screenshots : JSON.stringify(req.body.screenshots || []),
@@ -3861,6 +4401,13 @@ app.put("/api/admin/products/:id", requireAdmin, async (req, res) => {
       return res.status(404).json({ ok: false, message: "Product not found." });
     }
 
+    const offerFields =
+      req.body.offerEnabled !== undefined ||
+      req.body.offerId !== undefined ||
+      req.body.offerPrice !== undefined
+        ? await validateProductOfferPayload(req.body)
+        : { offer: req.body.offer !== undefined ? sanitize(req.body.offer) : product.offer };
+
     const payload = {
       title: sanitize(req.body.title) || product.title,
       slug: sanitize(req.body.slug) || product.slug,
@@ -3869,7 +4416,7 @@ app.put("/api/admin/products/:id", requireAdmin, async (req, res) => {
       summary: sanitize(req.body.summary) || product.summary,
       description: sanitize(req.body.description) || product.description,
       price: sanitize(req.body.price) || product.price,
-      offer: req.body.offer !== undefined ? sanitize(req.body.offer) : product.offer,
+      ...offerFields,
       technologies: typeof req.body.technologies === "string" ? req.body.technologies : JSON.stringify(req.body.technologies || []),
       features: typeof req.body.features === "string" ? req.body.features : JSON.stringify(req.body.features || []),
       screenshots: req.body.screenshots !== undefined ? (typeof req.body.screenshots === "string" ? req.body.screenshots : JSON.stringify(req.body.screenshots)) : product.screenshots,
@@ -4088,6 +4635,29 @@ const startServer = async () => {
     await sequelize.query("ALTER TABLE `products` ADD COLUMN `pricingPlans` TEXT;").catch(() => {});
     await sequelize.query("ALTER TABLE `products` ADD COLUMN `overview` TEXT;").catch(() => {});
     await sequelize.query("ALTER TABLE `products` ADD COLUMN `offer` VARCHAR(255) NULL;").catch(() => {});
+    await sequelize.query("ALTER TABLE `products` ADD COLUMN `offerId` VARCHAR(255) NULL;").catch(() => {});
+    await sequelize.query("ALTER TABLE `products` ADD COLUMN `originalPrice` DECIMAL(10,2) NULL;").catch(() => {});
+    await sequelize.query("ALTER TABLE `products` ADD COLUMN `offerPrice` DECIMAL(10,2) NULL;").catch(() => {});
+    await sequelize.query("ALTER TABLE `products` ADD COLUMN `discountPercentage` DECIMAL(5,2) NULL;").catch(() => {});
+    await sequelize.query("ALTER TABLE `products` ADD COLUMN `offerStartDate` DATETIME NULL;").catch(() => {});
+    await sequelize.query("ALTER TABLE `products` ADD COLUMN `offerEndDate` DATETIME NULL;").catch(() => {});
+    await sequelize.query("ALTER TABLE `products` ADD COLUMN `offerBadgeText` VARCHAR(255) NULL;").catch(() => {});
+    await sequelize.query("ALTER TABLE `offers` MODIFY COLUMN `discountType` VARCHAR(40) NOT NULL DEFAULT 'PERCENTAGE';").catch(() => {});
+    await sequelize.query("ALTER TABLE `offers` ADD COLUMN `bannerImage` VARCHAR(1024) NULL;").catch(() => {});
+    await sequelize.query("ALTER TABLE `offers` ADD COLUMN `applicableCategories` TEXT NULL;").catch(() => {});
+    await sequelize.query("ALTER TABLE `offers` ADD COLUMN `priority` INT DEFAULT 0;").catch(() => {});
+    await sequelize.query("ALTER TABLE `offers` ADD COLUMN `viewCount` INT DEFAULT 0;").catch(() => {});
+    await sequelize.query(`CREATE TABLE IF NOT EXISTS \`offer_audit_logs\` (
+      \`id\` VARCHAR(255) NOT NULL PRIMARY KEY,
+      \`offerId\` VARCHAR(255) NOT NULL,
+      \`offerTitle\` VARCHAR(255),
+      \`action\` VARCHAR(40) NOT NULL,
+      \`details\` TEXT,
+      \`adminEmail\` VARCHAR(255),
+      \`createdAt\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updatedAt\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX \`idx_offer_audit_offerId\` (\`offerId\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`).catch(() => {});
     // Initialize receipt system model and sync table
     receiptSystem.init(sequelize, DataTypes);
     await sequelize.sync({ alter: false }).catch(() => {});
