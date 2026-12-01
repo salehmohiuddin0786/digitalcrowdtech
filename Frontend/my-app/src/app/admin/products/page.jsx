@@ -36,6 +36,54 @@ import {
   verifyAdmin,
 } from "../adminData";
 
+const defaultPricingPlans = [
+  {
+    name: "Starter Solution",
+    price: "₹9,999",
+    numericPrice: 9999,
+    popular: false,
+    description: "Core platform package designed for independent businesses and single-branch setups.",
+    features: [
+      "Complete Customer Web Platform",
+      "Core Administrative Control Panel",
+      "MySQL Database Schema & Setup",
+      "Integrated PhonePe & UPI Payment Readiness",
+      "Standard Security & SSL Hardening",
+      "100% Full Source Code Ownership",
+    ],
+  },
+  {
+    name: "Business Growth",
+    price: "₹18,999",
+    numericPrice: 18999,
+    popular: true,
+    description: "Enhanced capabilities for expanding enterprises needing automated workflows.",
+    features: [
+      "Everything in Starter Solution",
+      "Automated Email & WhatsApp Notifications",
+      "Multi-Role Staff Access (RBAC)",
+      "Automated Invoicing & Financial Reports",
+      "Custom Domain & Cloud VPS Setup Assistance",
+      "6 Months Priority Maintenance & Support",
+    ],
+  },
+  {
+    name: "Enterprise Custom",
+    price: "₹34,999",
+    numericPrice: 34999,
+    popular: false,
+    description: "Complete full-stack architecture customized to specific operational requirements.",
+    features: [
+      "Everything in Business Growth",
+      "Dedicated Mobile PWA / Hybrid App Setup",
+      "Custom 3rd-Party API & ERP Integrations",
+      "High-Throughput Performance Tuning",
+      "Database Replication & Automated Daily Backups",
+      "1 Year Full SLA Technical Support",
+    ],
+  },
+];
+
 const emptyProduct = {
   title: "",
   slug: "",
@@ -51,6 +99,7 @@ const emptyProduct = {
     "Secure authentication & RBAC user roles",
     "Restful backend APIs & relational MySQL database",
   ],
+  pricingPlans: defaultPricingPlans,
   liveUrl: "",
   imageUrl: "",
   status: "Published",
@@ -172,8 +221,30 @@ export default function AdminProductsPage() {
 
     setIsSaving(true);
     try {
+      const normalizedPlans = (form.pricingPlans || [])
+        .filter((plan) => (plan.name || "").trim() !== "")
+        .map((plan) => {
+          const parsedNum = Number(
+            plan.numericPrice || String(plan.price || "").replace(/[^0-9.]/g, "") || 0
+          );
+          return {
+            name: String(plan.name || "").trim(),
+            price: String(plan.price || `₹${parsedNum.toLocaleString("en-IN")}`).trim(),
+            numericPrice: Number.isFinite(parsedNum) ? parsedNum : 0,
+            popular: Boolean(plan.popular),
+            description: String(plan.description || "").trim(),
+            features: Array.isArray(plan.features)
+              ? plan.features.map((f) => String(f).trim()).filter(Boolean)
+              : String(plan.features || "")
+                  .split("\n")
+                  .map((f) => f.trim())
+                  .filter(Boolean),
+          };
+        });
+
       const payload = {
         ...form,
+        pricingPlans: normalizedPlans,
         slug: form.slug || form.title.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
       };
 
@@ -206,6 +277,10 @@ export default function AdminProductsPage() {
       offer: prod.offer || "",
       technologies: prod.technologies || [],
       features: prod.features || [],
+      pricingPlans:
+        Array.isArray(prod.pricingPlans) && prod.pricingPlans.length > 0
+          ? prod.pricingPlans
+          : defaultPricingPlans,
       liveUrl: prod.liveUrl || "",
       imageUrl: prod.imageUrl || "",
       status: prod.status || "Published",
@@ -636,6 +711,218 @@ export default function AdminProductsPage() {
                       >
                         <X size={14} />
                       </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Predictable Pricing Packages (Zero Hidden Fees) */}
+              <div className="pt-4 border-t border-white/10 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <Sparkles size={13} className="text-[#F87000]" />
+                      <span>Predictable Pricing. Zero Hidden Fees. (Commercial Packages)</span>
+                    </label>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Configure the licensing tiers shown in the pricing section on the product detail page.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        pricingPlans: [
+                          ...(prev.pricingPlans || []),
+                          {
+                            name: "New Package",
+                            price: "₹14,999",
+                            numericPrice: 14999,
+                            popular: false,
+                            description: "Custom package description.",
+                            features: ["100% Full Source Code Ownership"],
+                          },
+                        ],
+                      }))
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold transition cursor-pointer"
+                  >
+                    <Plus size={13} />
+                    <span>Add Package</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                  {(form.pricingPlans || []).map((plan, pIdx) => (
+                    <div
+                      key={pIdx}
+                      className={`rounded-xl border p-4 space-y-3 ${
+                        plan.popular
+                          ? "border-[#F87000]/60 bg-[#F87000]/[0.04]"
+                          : "border-white/10 bg-[#090D16]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-mono font-bold uppercase text-slate-400">
+                          Tier #{pIdx + 1}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(plan.popular)}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setForm((prev) => ({
+                                  ...prev,
+                                  pricingPlans: prev.pricingPlans.map((item, idx) =>
+                                    idx === pIdx ? { ...item, popular: checked } : item
+                                  ),
+                                }));
+                              }}
+                              className="rounded border-white/20 bg-black/40 text-[#F87000] focus:ring-0"
+                            />
+                            <span>Popular</span>
+                          </label>
+
+                          {(form.pricingPlans || []).length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setForm((prev) => ({
+                                  ...prev,
+                                  pricingPlans: prev.pricingPlans.filter((_, idx) => idx !== pIdx),
+                                }))
+                              }
+                              title="Remove Package"
+                              className="p-1 rounded text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition cursor-pointer"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-400 uppercase mb-1">
+                          Package Name
+                        </label>
+                        <input
+                          type="text"
+                          value={plan.name || ""}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setForm((prev) => ({
+                              ...prev,
+                              pricingPlans: prev.pricingPlans.map((item, idx) =>
+                                idx === pIdx ? { ...item, name: val } : item
+                              ),
+                            }));
+                          }}
+                          placeholder="e.g., Starter Solution"
+                          className="w-full rounded-lg border border-white/10 bg-[#0F172A] px-3 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-semibold text-slate-400 uppercase mb-1">
+                            Display Price
+                          </label>
+                          <input
+                            type="text"
+                            value={plan.price || ""}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const digits = Number(val.replace(/[^0-9.]/g, ""));
+                              setForm((prev) => ({
+                                ...prev,
+                                pricingPlans: prev.pricingPlans.map((item, idx) =>
+                                  idx === pIdx
+                                    ? {
+                                        ...item,
+                                        price: val,
+                                        numericPrice: Number.isFinite(digits) && digits > 0 ? digits : item.numericPrice,
+                                      }
+                                    : item
+                                ),
+                              }));
+                            }}
+                            placeholder="₹9,999"
+                            className="w-full rounded-lg border border-white/10 bg-[#0F172A] px-3 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-semibold text-slate-400 uppercase mb-1">
+                            Checkout Amount (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={plan.numericPrice ?? ""}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              setForm((prev) => ({
+                                ...prev,
+                                pricingPlans: prev.pricingPlans.map((item, idx) =>
+                                  idx === pIdx ? { ...item, numericPrice: val } : item
+                                ),
+                              }));
+                            }}
+                            placeholder="9999"
+                            className="w-full rounded-lg border border-white/10 bg-[#0F172A] px-3 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-400 uppercase mb-1">
+                          Short Description
+                        </label>
+                        <input
+                          type="text"
+                          value={plan.description || ""}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setForm((prev) => ({
+                              ...prev,
+                              pricingPlans: prev.pricingPlans.map((item, idx) =>
+                                idx === pIdx ? { ...item, description: val } : item
+                              ),
+                            }));
+                          }}
+                          placeholder="Core platform package..."
+                          className="w-full rounded-lg border border-white/10 bg-[#0F172A] px-3 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-400 uppercase mb-1">
+                          Included Features (one per line)
+                        </label>
+                        <textarea
+                          rows={4}
+                          value={
+                            Array.isArray(plan.features)
+                              ? plan.features.join("\n")
+                              : plan.features || ""
+                          }
+                          onChange={(e) => {
+                            const lines = e.target.value.split("\n");
+                            setForm((prev) => ({
+                              ...prev,
+                              pricingPlans: prev.pricingPlans.map((item, idx) =>
+                                idx === pIdx ? { ...item, features: lines } : item
+                              ),
+                            }));
+                          }}
+                          placeholder="Complete Customer Web Platform&#10;Core Administrative Control Panel"
+                          className="w-full rounded-lg border border-white/10 bg-[#0F172A] px-3 py-1.5 text-[11px] text-slate-200 focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
                     </div>
                   ))}
                 </div>

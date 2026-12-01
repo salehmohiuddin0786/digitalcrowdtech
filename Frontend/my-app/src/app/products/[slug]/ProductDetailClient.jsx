@@ -749,11 +749,12 @@ export default function ProductDetailClient({ product, allProducts = [] }) {
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
             {pricingPlans.map((plan, idx) => {
-              const isPopular = plan.popular || idx === 1;
+              const hasAnyPopular = pricingPlans.some((p) => Boolean(p.popular));
+              const isPopular = hasAnyPopular ? Boolean(plan.popular) : idx === 1;
 
               return (
                 <div
-                  key={plan.name}
+                  key={plan.name || idx}
                   className={`relative rounded-3xl p-7 sm:p-8 flex flex-col justify-between transition-all duration-300 ${
                     isPopular
                       ? "bg-gradient-to-b from-[#16223A] to-[#0B1220] [html.light_&]:from-orange-50/80 [html.light_&]:to-white border-2 border-[#F87000] shadow-2xl shadow-orange-500/10 scale-[1.02] lg:-translate-y-2"

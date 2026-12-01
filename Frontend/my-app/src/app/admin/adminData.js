@@ -338,6 +338,7 @@ export const getAdminProjects = async () => {
         ...p,
         technologies: typeof p.technologies === "string" ? JSON.parse(p.technologies || "[]") : (p.technologies || []),
         features: typeof p.features === "string" ? JSON.parse(p.features || "[]") : (p.features || []),
+        pricingPlans: typeof p.pricingPlans === "string" ? JSON.parse(p.pricingPlans || "[]") : (p.pricingPlans || []),
       }));
     }
   } catch (err) {
@@ -469,6 +470,7 @@ export const getAdminProducts = async () => {
         ...p,
         technologies: typeof p.technologies === "string" ? JSON.parse(p.technologies || "[]") : (p.technologies || []),
         features: typeof p.features === "string" ? JSON.parse(p.features || "[]") : (p.features || []),
+        pricingPlans: typeof p.pricingPlans === "string" ? JSON.parse(p.pricingPlans || "[]") : (p.pricingPlans || []),
       }));
     }
   } catch (err) {
@@ -490,6 +492,7 @@ export const getAdminProducts = async () => {
     price: p.price || "Starting from ₹9,999",
     technologies: p.technologies || [],
     features: p.features || [],
+    pricingPlans: p.pricingPlans || [],
     liveUrl: p.liveUrl || null,
     imageUrl: p.imageUrl || "/projects/ruchi-logo.png",
     status: p.status || "Published",
